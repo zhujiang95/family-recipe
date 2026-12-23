@@ -1,0 +1,394 @@
+/* ===== 家常菜谱 family-recipe · 数据存储层 =====
+ * localStorage 即时写兜底；宿主模式（window.XJ 存在，../../js/sync.js 提供 XJSync）
+ * 按 seq 分区协议同步双分区：recipe.recipes（菜谱库）/ recipe.week（每周排菜数组）。
+ * 独立运行（直接打开模块页）为纯 localStorage，无服务器配置。
+ * 数据模型：
+ *   recipe   = { id, name(≤30), cat:'荤菜'|'素菜'|'汤羹'|'主食'|'甜点'|'其他',
+ *                emoji, ingredients(≤200), steps(≤500), fav, ts }
+ *   week 记录 = { id:'固定', weekKey:'2026-W52'(ISO 周标识),
+ *                 week:{ '1'~'7':{ lunch:'菜谱id或空', dinner:'菜谱id或空' } }, ts }
+ *   localStorage 存每周数据数组 [{ id, weekKey, week, ts }]；recipe.week 分区同步
+ *   当前全部周数据数组。
+ * 多端合并：菜谱按 id 并集（本地优先，XJSync.unionById）；week 记录 id 恒为 '固定'，
+ *   故按唯一标识 weekKey 并集合并（本地优先），远端新周追加末尾。
+ * 备份导出：AndroidBridge.saveBackup(json, fileName)
+ */
+window.FR = window.FR || {};
+window.FR.version = '1.0.0';
+
+(function () {
+  'use strict';
+
+  var SEC_RECIPES = 'recipe.recipes';
+  var SEC_WEEK = 'recipe.week';
+  var KEY_RECIPES = 'fr_recipes_v1';
+  var KEY_META_RECIPES = 'fr_meta_recipes_v1';
+  var KEY_WEEK = 'fr_week_v1';
+  var KEY_META_WEEK = 'fr_meta_week_v1';
+
+  var CATS = ['荤菜', '素菜', '汤羹', '主食', '甜点', '其他'];
+  var EMOJIS = ['🍳', '🥘', '🍲', '🍜', '🥟', '🍚', '🍖', '🐟', '🥬', '🥗', '🍤', '🍰', '🧁', '🥞', '🍗', '🥩'];
+
+  function emptyMeta() { return { ver: '', ts: 0, dirty: false }; }
+
+  function loadJSON(key, fallback) {
+    try {
+      var raw = localStorage.getItem(key);
+      if (raw != null) return JSON.parse(raw);
+    } catch (e) { /* 忽略损坏数据 */ }
+    return fallback;
+  }
+  function saveJSON(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); }
+    catch (e) { if (store.onQuota) store.onQuota(); }
+  }
+  function genVer() {
+    var n = new Date();
+    function p(x) { x = String(x); return x.length < 2 ? '0' + x : x; }
+    return 'v' + n.getFullYear() + p(n.getMonth() + 1) + p(n.getDate()) +
+      p(n.getHours()) + p(n.getMinutes()) + p(n.getSeconds()) +
+      Math.random().toString(36).slice(2, 6);
+  }
+  function newId() {
+    return 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+  }
+  function pad2(x) { x = String(x); return x.length < 2 ? '0' + x : x; }
+  function todayStr() {
+    var n = new Date();
+    return n.getFullYear() + '-' + pad2(n.getMonth() + 1) + '-' + pad2(n.getDate());
+  }
+
+  /* ---------- 规范化 ---------- */
+  function normRecipe(r) {
+    r = r || {};
+    return {
+      id: String(r.id || ''),
+      name: String(r.name || '').trim().slice(0, 30),
+      cat: CATS.indexOf(r.cat) >= 0 ? r.cat : '其他',
+      emoji: EMOJIS.indexOf(r.emoji) >= 0 ? r.emoji : '🍳',
+      ingredients: String(r.ingredients || '').trim().slice(0, 200),
+      steps: String(r.steps || '').trim().slice(0, 500),
+      fav: !!r.fav,
+      ts: +r.ts || 0
+    };
+  }
+  function normWeekObj(w) {
+    w = (w && typeof w === 'object' && !Array.isArray(w)) ? w : {};
+    var out = {};
+    for (var i = 1; i <= 7; i++) {
+      var d = w[String(i)] || {};
+      out[String(i)] = {
+        lunch: String(d.lunch || ''),
+        dinner: String(d.dinner || '')
+      };
+    }
+    return out;
+  }
+  function normWeekRec(rec) {
+    rec = rec || {};
+    return {
+      id: '固定',
+      weekKey: String(rec.weekKey || ''),
+      week: normWeekObj(rec.week),
+      ts: +rec.ts || 0
+    };
+  }
+
+  /* ---------- ISO 周工具 ---------- */
+  // ISO-8601 周编号：周四所在年份为周年，周一为一周起点
+  function isoWeekKey(d) {
+    var t = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    var day = t.getDay() || 7; // 周一=1 … 周日=7
+    t.setDate(t.getDate() + 4 - day); // 移到本周周四
+    var yearStart = new Date(t.getFullYear(), 0, 1);
+    var weekNo = Math.ceil((((t - yearStart) / 86400000) + 1) / 7);
+    return t.getFullYear() + '-W' + pad2(weekNo);
+  }
+  function mondayOf(d) {
+    var day = d.getDay();
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (day === 0 ? -6 : 1 - day));
+  }
+  function mondayAdd(base, n) {
+    return new Date(base.getFullYear(), base.getMonth(), base.getDate() + n * 7);
+  }
+
+  /* ---------- 主体 ---------- */
+  var store = {
+    recipes: [],
+    weeks: [], // [{ id:'固定', weekKey, week, ts }]
+    metaRecipes: emptyMeta(),
+    metaWeek: emptyMeta(),
+    onChange: null,
+    onQuota: null,
+    CATS: CATS,
+    EMOJIS: EMOJIS,
+    todayStr: todayStr,
+    genVer: genVer,
+    newId: newId
+  };
+  window.FR.store = store;
+
+  function persistRecipes() {
+    saveJSON(KEY_RECIPES, store.recipes);
+    saveJSON(KEY_META_RECIPES, store.metaRecipes);
+  }
+  function persistWeek() {
+    saveJSON(KEY_WEEK, store.weeks);
+    saveJSON(KEY_META_WEEK, store.metaWeek);
+  }
+
+  // 远端数据落地（seq 分区协议 write）
+  store.adoptRecipes = function (data, ts, ver) {
+    store.recipes = (Array.isArray(data) ? data : []).map(normRecipe).filter(function (r) { return r.id; });
+    store.metaRecipes = { ver: ver || genVer(), ts: ts || 0, dirty: false };
+    persistRecipes();
+    if (store.onChange) store.onChange();
+  };
+  store.adoptWeek = function (data, ts, ver) {
+    store.weeks = (Array.isArray(data) ? data : []).map(normWeekRec).filter(function (w) { return w.weekKey; });
+    store.metaWeek = { ver: ver || genVer(), ts: ts || 0, dirty: false };
+    persistWeek();
+    if (store.onChange) store.onChange();
+  };
+
+  store.load = function () {
+    var rawR = loadJSON(KEY_RECIPES, []);
+    store.recipes = (Array.isArray(rawR) ? rawR : []).map(normRecipe).filter(function (r) { return r.id && r.name; });
+    var mR = loadJSON(KEY_META_RECIPES, null);
+    store.metaRecipes = (mR && typeof mR.ts === 'number') ? mR : emptyMeta();
+    if (store.metaRecipes.dirty === undefined) store.metaRecipes.dirty = false;
+    var rawW = loadJSON(KEY_WEEK, []);
+    store.weeks = (Array.isArray(rawW) ? rawW : []).map(normWeekRec).filter(function (w) { return w.weekKey; });
+    var mW = loadJSON(KEY_META_WEEK, null);
+    store.metaWeek = (mW && typeof mW.ts === 'number') ? mW : emptyMeta();
+    if (store.metaWeek.dirty === undefined) store.metaWeek.dirty = false;
+    // 存量数据补版本号：只生成本地版本号；有存量时标脏等待上传
+    if (!store.metaRecipes.ver) {
+      store.metaRecipes = { ver: genVer(), ts: Date.now(), dirty: store.recipes.length > 0 };
+      saveJSON(KEY_META_RECIPES, store.metaRecipes);
+    }
+    if (!store.metaWeek.ver) {
+      store.metaWeek = { ver: genVer(), ts: Date.now(), dirty: store.weeks.length > 0 };
+      saveJSON(KEY_META_WEEK, store.metaWeek);
+    }
+  };
+
+  // 数据版本刷新 + 标脏（所有写操作都经此持久化并触发防抖推送）
+  function bump(which) {
+    var meta = { ver: genVer(), ts: Date.now(), dirty: true };
+    if (which === 'recipes') { store.metaRecipes = meta; persistRecipes(); }
+    else { store.metaWeek = meta; persistWeek(); }
+    if (window.XJSync) window.XJSync.markDirty(which === 'recipes' ? SEC_RECIPES : SEC_WEEK);
+    if (store.onChange) store.onChange(); // 本地写操作即时刷新 UI
+  }
+
+  /* ---------- 冲突合并 ---------- */
+  // 菜谱分区：按 id 并集（本地同 id 菜谱整体优先，远端新菜谱追加末尾）
+  function mergeRecipes(remote) {
+    var R = (Array.isArray(remote) ? remote : []).map(normRecipe).filter(function (r) { return r.id; });
+    if (window.XJSync) return window.XJSync.unionById(store.recipes, R);
+    var seen = {}, out = store.recipes.slice();
+    store.recipes.forEach(function (r) { seen[r.id] = 1; });
+    R.forEach(function (r) { if (!seen[r.id]) { out.push(r); seen[r.id] = 1; } });
+    return out;
+  }
+  // week 分区：记录 id 恒为 '固定'（不能按 id 合并，否则远端新周会被丢弃），
+  // 按 weekKey（周唯一标识）并集合并：同周本地优先，远端新周追加末尾
+  function mergeWeeks(remote) {
+    var R = (Array.isArray(remote) ? remote : []).map(normWeekRec).filter(function (w) { return w.weekKey; });
+    var out = store.weeks.map(normWeekRec);
+    var seen = {};
+    out.forEach(function (w) { seen[w.weekKey] = 1; });
+    R.forEach(function (w) {
+      if (!seen[w.weekKey]) { out.push(w); seen[w.weekKey] = 1; }
+    });
+    return out;
+  }
+
+  /* ---------- 菜谱 CRUD ---------- */
+  store.recipe = function (id) {
+    for (var i = 0; i < store.recipes.length; i++) if (store.recipes[i].id === id) return store.recipes[i];
+    return null;
+  };
+  store.recipeAdd = function (data) {
+    var r = normRecipe({
+      id: newId(), name: data.name, cat: data.cat, emoji: data.emoji,
+      ingredients: data.ingredients, steps: data.steps, fav: false, ts: Date.now()
+    });
+    if (!r.name) return null;
+    store.recipes.push(r);
+    bump('recipes');
+    return r.id;
+  };
+  store.recipeUpdate = function (id, patch) {
+    var cur = store.recipe(id);
+    if (!cur) return;
+    var n = normRecipe({
+      id: cur.id,
+      name: patch.name !== undefined ? patch.name : cur.name,
+      cat: patch.cat !== undefined ? patch.cat : cur.cat,
+      emoji: patch.emoji !== undefined ? patch.emoji : cur.emoji,
+      ingredients: patch.ingredients !== undefined ? patch.ingredients : cur.ingredients,
+      steps: patch.steps !== undefined ? patch.steps : cur.steps,
+      fav: patch.fav !== undefined ? patch.fav : cur.fav,
+      ts: cur.ts
+    });
+    for (var i = 0; i < store.recipes.length; i++) {
+      if (store.recipes[i].id === id) { store.recipes[i] = n; break; }
+    }
+    bump('recipes');
+  };
+  store.recipeRemove = function (id) {
+    store.recipes = store.recipes.filter(function (r) { return r.id !== id; });
+    // 同步清空每周排菜里对该菜谱的引用
+    var touched = false;
+    store.weeks.forEach(function (w) {
+      for (var d = 1; d <= 7; d++) {
+        var day = w.week[String(d)];
+        if (day.lunch === id) { day.lunch = ''; touched = true; }
+        if (day.dinner === id) { day.dinner = ''; touched = true; }
+      }
+    });
+    bump('recipes');
+    if (touched) bump('week');
+  };
+  store.toggleFav = function (id) {
+    var r = store.recipe(id);
+    if (!r) return;
+    r.fav = !r.fav;
+    bump('recipes');
+  };
+
+  /* ---------- 每周排菜 ---------- */
+  // 当前周周一（offset 周偏移，0=本周，-1=上周）
+  store.curMonday = function (offset) {
+    return mondayAdd(mondayOf(new Date()), offset || 0);
+  };
+  store.weekKeyFor = function (offset) {
+    return isoWeekKey(store.curMonday(offset));
+  };
+  // 某周 7 天展示数据 [{ day:'1'~'7', date:'M/D' }]
+  store.weekDays = function (offset) {
+    var m = store.curMonday(offset);
+    var out = [];
+    for (var i = 0; i < 7; i++) {
+      var d = new Date(m.getFullYear(), m.getMonth(), m.getDate() + i);
+      out.push({ day: String(i + 1), date: (d.getMonth() + 1) + '/' + d.getDate() });
+    }
+    return out;
+  };
+  store.weekRec = function (key) {
+    for (var i = 0; i < store.weeks.length; i++) if (store.weeks[i].weekKey === key) return store.weeks[i];
+    return null;
+  };
+  // 某周的 7 天槽位对象（无记录时返回空 7 天对象，不落库）
+  store.weekGet = function (key) {
+    var w = store.weekRec(key);
+    return w ? w.week : normWeekObj({});
+  };
+  // 写单个槽位：day '1'~'7'，meal 'lunch'|'dinner'，rid 菜谱 id（空串清除）
+  store.weekSetSlot = function (key, day, meal, rid) {
+    if (['1', '2', '3', '4', '5', '6', '7'].indexOf(day) < 0) return;
+    if (meal !== 'lunch' && meal !== 'dinner') return;
+    var w = store.weekRec(key);
+    if (!w) { w = normWeekRec({ weekKey: key, week: {}, ts: Date.now() }); store.weeks.push(w); }
+    w.week[day][meal] = String(rid || '');
+    w.ts = Date.now();
+    bump('week');
+  };
+  // 整周深拷贝覆盖（复制上周）；返回是否成功
+  store.weekCopyFrom = function (dstKey, srcKey) {
+    if (!dstKey || !srcKey || dstKey === srcKey) return false;
+    var src = store.weekRec(srcKey);
+    if (!src) return false;
+    var dst = store.weekRec(dstKey);
+    if (!dst) { dst = normWeekRec({ weekKey: dstKey, week: {}, ts: Date.now() }); store.weeks.push(dst); }
+    dst.week = normWeekObj(JSON.parse(JSON.stringify(src.week)));
+    dst.ts = Date.now();
+    bump('week');
+    return true;
+  };
+  // 清空某周（删除该周记录）
+  store.weekClear = function (key) {
+    var before = store.weeks.length;
+    store.weeks = store.weeks.filter(function (w) { return w.weekKey !== key; });
+    if (store.weeks.length === before) return false;
+    bump('week');
+    return true;
+  };
+
+  /* ---------- 统计 ---------- */
+  store.stats = function () {
+    var fav = 0;
+    store.recipes.forEach(function (r) { if (r.fav) fav++; });
+    var cur = store.weekGet(store.weekKeyFor(0));
+    var n = 0;
+    for (var d = 1; d <= 7; d++) {
+      if (cur[String(d)].lunch) n++;
+      if (cur[String(d)].dinner) n++;
+    }
+    return { total: store.recipes.length, fav: fav, week: n };
+  };
+
+  /* ---------- 备份 ---------- */
+  store.exportJSON = function () {
+    return {
+      app: 'mini-family',
+      module: 'family-recipe',
+      version: window.FR.version,
+      exportedAt: new Date().toISOString(),
+      recipes: store.recipes,
+      weeks: store.weeks
+    };
+  };
+  // 导入按 id / weekKey 并集合并（同 id 本地优先），不覆盖现有数据
+  store.importJSON = function (obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    var any = false;
+    if (Array.isArray(obj.recipes)) {
+      store.recipes = mergeRecipes(obj.recipes);
+      bump('recipes');
+      any = true;
+    }
+    if (Array.isArray(obj.weeks)) {
+      store.weeks = mergeWeeks(obj.weeks);
+      bump('week');
+      any = true;
+    }
+    return any;
+  };
+  store.clearAll = function () {
+    store.recipes = [];
+    store.weeks = [];
+    bump('recipes');
+    bump('week');
+  };
+
+  /* ---------- 同步接入 ---------- */
+  if (window.XJSync) {
+    window.XJSync.register(SEC_RECIPES, {
+      read: function () { return { ver: store.metaRecipes.ver, ts: store.metaRecipes.ts, data: store.recipes }; },
+      write: function (data, ts, ver) { store.adoptRecipes(data, ts, ver); },
+      isDirty: function () { return store.metaRecipes.dirty === true; },
+      setDirty: function (v) {
+        store.metaRecipes.dirty = !!v;
+        saveJSON(KEY_META_RECIPES, store.metaRecipes);
+      },
+      isEmpty: function (d) { return !Array.isArray(d) || d.length === 0; },
+      merge: function (remote) { return mergeRecipes(remote); }
+    });
+    window.XJSync.register(SEC_WEEK, {
+      read: function () { return { ver: store.metaWeek.ver, ts: store.metaWeek.ts, data: store.weeks }; },
+      write: function (data, ts, ver) { store.adoptWeek(data, ts, ver); },
+      isDirty: function () { return store.metaWeek.dirty === true; },
+      setDirty: function (v) {
+        store.metaWeek.dirty = !!v;
+        saveJSON(KEY_META_WEEK, store.metaWeek);
+      },
+      isEmpty: function (d) { return !Array.isArray(d) || d.length === 0; },
+      merge: function (remote) { return mergeWeeks(remote); }
+    });
+  }
+
+  store.load();
+})();
