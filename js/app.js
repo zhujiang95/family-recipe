@@ -318,13 +318,13 @@
       '<div class="f-title">' + (editing ? '编辑菜谱' : '新建菜谱') + '</div>' +
       '<div class="f-sub">' + (editing ? esc(r.name) : '记一道拿手菜：菜名、食材、做法') + '</div>' +
       '<div class="f-field"><label>菜名（≤30 字）</label><input id="fName" class="f-input" maxlength="30" placeholder="如：红烧肉"' + (editing ? ' value="' + esc(r.name) + '"' : '') + '></div>' +
+      '<div class="f-field"><label>照片（最多 2 张，自动压缩保存）</label>' +
+      '<div class="photo-slots" id="photoSlots"></div>' +
+      '<input type="file" id="photoInput" accept="image/*" style="display:none"></div>' +
       '<div class="f-field"><label>图标</label>' + emojiChips(curEmoji) + '</div>' +
       '<div class="f-field"><label>分类</label>' + catChips(curCat) + '</div>' +
       '<div class="f-field"><label>食材（≤200 字）</label><textarea id="fIng" class="f-textarea" maxlength="200" placeholder="如：五花肉 500g、冰糖 20g、生抽 2 勺…">' + (editing ? esc(r.ingredients) : '') + '</textarea></div>' +
       '<div class="f-field"><label>做法步骤（≤500 字，一行一步）</label><textarea id="fSteps" class="f-textarea tall" maxlength="500" placeholder="1. 冷水下锅焯水…&#10;2. 炒糖色…">' + (editing ? esc(r.steps) : '') + '</textarea></div>' +
-      '<div class="f-field"><label>照片（最多 2 张，自动压缩保存）</label>' +
-      '<div class="photo-slots" id="photoSlots"></div>' +
-      '<input type="file" id="photoInput" accept="image/*" style="display:none"></div>' +
       (editing ? '<div class="f-acts2"><button id="fDel" class="btn danger">删除菜谱</button></div>' : '') +
       '<button id="fSave" class="btn primary block f-submit">' + (editing ? '保存' : '添加') + '</button>'
     );
