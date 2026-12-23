@@ -14,7 +14,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.FR = window.FR || {};
-window.FR.version = '1.1.0';
+window.FR.version = '1.2.0';
 
 (function () {
   'use strict';
