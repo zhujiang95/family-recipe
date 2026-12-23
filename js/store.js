@@ -1,12 +1,12 @@
-/* ===== 家常菜谱 family-recipe · 数据存储层 =====
+/* ===== 家庭菜谱 family-recipe · 数据存储层 =====
  * localStorage 即时写兜底；宿主模式（window.XJ 存在，../../js/sync.js 提供 XJSync）
  * 按 seq 分区协议同步双分区：recipe.recipes（菜谱库）/ recipe.week（每周排菜数组）。
  * 独立运行（直接打开模块页）为纯 localStorage，无服务器配置。
  * 数据模型：
  *   recipe   = { id, name(≤30), cat:'荤菜'|'素菜'|'汤羹'|'主食'|'甜点'|'其他',
- *                emoji, ingredients(≤200), steps(≤500), fav, ts }
+ *                emoji, ingredients(≤200), steps(≤500), photos(≤2 个 dataURL), fav, ts }
  *   week 记录 = { id:'固定', weekKey:'2026-W52'(ISO 周标识),
- *                 week:{ '1'~'7':{ lunch:'菜谱id或空', dinner:'菜谱id或空' } }, ts }
+ *                 week:{ '1'~'7':{ breakfast:'菜谱id或空', lunch:'菜谱id或空', dinner:'菜谱id或空' } }, ts }
  *   localStorage 存每周数据数组 [{ id, weekKey, week, ts }]；recipe.week 分区同步
  *   当前全部周数据数组。
  * 多端合并：菜谱按 id 并集（本地优先，XJSync.unionById）；week 记录 id 恒为 '固定'，
@@ -14,7 +14,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.FR = window.FR || {};
-window.FR.version = '1.0.0';
+window.FR.version = '1.1.0';
 
 (function () {
   'use strict';
@@ -59,6 +59,15 @@ window.FR.version = '1.0.0';
   }
 
   /* ---------- 规范化 ---------- */
+  // 照片数组规范化：仅保留字符串项，最多 2 张；无照片字段的老数据补 []
+  function normPhotos(v) {
+    if (!Array.isArray(v)) return [];
+    var out = [];
+    for (var i = 0; i < v.length && out.length < 2; i++) {
+      if (typeof v[i] === 'string' && v[i]) out.push(v[i]);
+    }
+    return out;
+  }
   function normRecipe(r) {
     r = r || {};
     return {
@@ -68,6 +77,7 @@ window.FR.version = '1.0.0';
       emoji: EMOJIS.indexOf(r.emoji) >= 0 ? r.emoji : '🍳',
       ingredients: String(r.ingredients || '').trim().slice(0, 200),
       steps: String(r.steps || '').trim().slice(0, 500),
+      photos: normPhotos(r.photos),
       fav: !!r.fav,
       ts: +r.ts || 0
     };
@@ -78,6 +88,7 @@ window.FR.version = '1.0.0';
     for (var i = 1; i <= 7; i++) {
       var d = w[String(i)] || {};
       out[String(i)] = {
+        breakfast: String(d.breakfast || ''),
         lunch: String(d.lunch || ''),
         dinner: String(d.dinner || '')
       };
@@ -213,7 +224,7 @@ window.FR.version = '1.0.0';
   store.recipeAdd = function (data) {
     var r = normRecipe({
       id: newId(), name: data.name, cat: data.cat, emoji: data.emoji,
-      ingredients: data.ingredients, steps: data.steps, fav: false, ts: Date.now()
+      ingredients: data.ingredients, steps: data.steps, photos: data.photos, fav: false, ts: Date.now()
     });
     if (!r.name) return null;
     store.recipes.push(r);
@@ -230,6 +241,7 @@ window.FR.version = '1.0.0';
       emoji: patch.emoji !== undefined ? patch.emoji : cur.emoji,
       ingredients: patch.ingredients !== undefined ? patch.ingredients : cur.ingredients,
       steps: patch.steps !== undefined ? patch.steps : cur.steps,
+      photos: patch.photos !== undefined ? patch.photos : cur.photos,
       fav: patch.fav !== undefined ? patch.fav : cur.fav,
       ts: cur.ts
     });
@@ -245,6 +257,7 @@ window.FR.version = '1.0.0';
     store.weeks.forEach(function (w) {
       for (var d = 1; d <= 7; d++) {
         var day = w.week[String(d)];
+        if (day.breakfast === id) { day.breakfast = ''; touched = true; }
         if (day.lunch === id) { day.lunch = ''; touched = true; }
         if (day.dinner === id) { day.dinner = ''; touched = true; }
       }
@@ -286,10 +299,10 @@ window.FR.version = '1.0.0';
     var w = store.weekRec(key);
     return w ? w.week : normWeekObj({});
   };
-  // 写单个槽位：day '1'~'7'，meal 'lunch'|'dinner'，rid 菜谱 id（空串清除）
+  // 写单个槽位：day '1'~'7'，meal 'breakfast'|'lunch'|'dinner'，rid 菜谱 id（空串清除）
   store.weekSetSlot = function (key, day, meal, rid) {
     if (['1', '2', '3', '4', '5', '6', '7'].indexOf(day) < 0) return;
-    if (meal !== 'lunch' && meal !== 'dinner') return;
+    if (meal !== 'breakfast' && meal !== 'lunch' && meal !== 'dinner') return;
     var w = store.weekRec(key);
     if (!w) { w = normWeekRec({ weekKey: key, week: {}, ts: Date.now() }); store.weeks.push(w); }
     w.week[day][meal] = String(rid || '');
@@ -324,6 +337,7 @@ window.FR.version = '1.0.0';
     var cur = store.weekGet(store.weekKeyFor(0));
     var n = 0;
     for (var d = 1; d <= 7; d++) {
+      if (cur[String(d)].breakfast) n++;
       if (cur[String(d)].lunch) n++;
       if (cur[String(d)].dinner) n++;
     }

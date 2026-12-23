@@ -1,5 +1,5 @@
-/* ===== 家常菜谱 family-recipe · 页面交互 =====
- * 四个标签页：菜谱（增删改查/收藏置顶/搜索/分类筛选）/ 每周安排（7 天排菜、翻周、复制上周、清空本周）/
+/* ===== 家庭菜谱 family-recipe · 页面交互 =====
+ * 四个标签页：菜谱（增删改查/收藏置顶/搜索/分类筛选/照片）/ 每周安排（7 天早/午/晚餐排菜、翻周、复制上周、清空本周）/
  * 随机推荐（今天吃啥？排除最近 3 次推荐）/ 我的（同步说明与备份）。
  * FAB 仅菜谱页显示（新建菜谱）。
  */
@@ -26,7 +26,8 @@
   }
 
   var DAY_NAMES = { '1': '周一', '2': '周二', '3': '周三', '4': '周四', '5': '周五', '6': '周六', '7': '周日' };
-  var MEAL_NAMES = { lunch: '🌤 午餐', dinner: '🌙 晚餐' };
+  var MEAL_NAMES = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' }; // 选菜弹层里的餐次名
+  var SLOT_TAGS = { breakfast: '早', lunch: '午', dinner: '晚' }; // 排菜网格槽位短标签
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -71,6 +72,16 @@
     confirmCb = null;
   }
 
+  /* ---------- 全屏看图 ---------- */
+  function openImageViewer(src) {
+    $('imgViewerImg').src = src;
+    $('imgViewer').classList.add('show');
+  }
+  function closeImageViewer() {
+    $('imgViewer').classList.remove('show');
+    $('imgViewerImg').removeAttribute('src');
+  }
+
   /* ---------- 渲染：菜谱页 ---------- */
   function renderCatChips() {
     var html = '<button type="button" class="cat-chip' + (state.cat === '全部' ? ' on' : '') + '" data-cat="全部">全部</button>';
@@ -107,9 +118,13 @@
     arr.forEach(function (r) {
       var d = r.ts ? new Date(r.ts) : null;
       var dateTxt = d ? (d.getMonth() + 1) + '月' + d.getDate() + '日录入' : '';
+      // 卡头：有照片显示首图缩略图，否则显示 emoji 图标
+      var lead = (r.photos && r.photos.length)
+        ? '<span class="rc-thumb"><img src="' + r.photos[0] + '" alt="菜谱照片"></span>'
+        : '<span class="rc-emoji">' + esc(r.emoji) + '</span>';
       html += '<div class="recipe-card" data-rid="' + r.id + '">' +
         '<div class="rc-head">' +
-        '<span class="rc-emoji">' + esc(r.emoji) + '</span>' +
+        lead +
         '<span class="rc-name">' + hl(r.name, q) + '</span>' +
         '<span class="rc-fav' + (r.fav ? '' : ' off') + '" data-act="fav">' + (r.fav ? '★' : '☆') + '</span></div>' +
         '<div class="rc-meta"><span class="rc-cat">' + esc(r.cat) + '</span><span class="rc-time">' + dateTxt + '</span></div>' +
@@ -139,7 +154,7 @@
         '<div class="wc-head' + (isToday ? ' today' : '') + '"><b>' + DAY_NAMES[d.day] + '</b>' +
         '<span class="wc-date">' + d.date + '</span>' +
         (isToday ? '<span class="today-badge">今天</span>' : '') + '</div>' +
-        '<div class="wc-slots">' + slotHtml(d.day, 'lunch', slot.lunch) + slotHtml(d.day, 'dinner', slot.dinner) + '</div>' +
+        '<div class="wc-slots">' + slotHtml(d.day, 'breakfast', slot.breakfast) + slotHtml(d.day, 'lunch', slot.lunch) + slotHtml(d.day, 'dinner', slot.dinner) + '</div>' +
         '</div>';
     });
     $('weekWrap').innerHTML = html;
@@ -147,8 +162,8 @@
   function slotHtml(day, meal, rid) {
     var r = rid ? S.recipe(rid) : null;
     var filled = !!(rid && r);
-    return '<button type="button" class="slot' + (filled ? ' filled' : '') + '" data-day="' + day + '" data-meal="' + meal + '">' +
-      '<span class="slot-meal">' + MEAL_NAMES[meal] + '</span>' +
+    return '<button type="button" class="slot' + (meal === 'breakfast' ? ' m-breakfast' : '') + (filled ? ' filled' : '') + '" data-day="' + day + '" data-meal="' + meal + '">' +
+      '<span class="slot-meal">' + SLOT_TAGS[meal] + '</span>' +
       (filled
         ? '<span class="slot-name">' + esc(r.emoji) + ' ' + esc(r.name) + '</span><span class="slot-clear" data-act="clearSlot">✕</span>'
         : '<span class="slot-add">＋ 选择菜谱</span>') +
@@ -174,16 +189,32 @@
     }
     var r = S.recipe(state.pickedId);
     if (!r) { state.pickedId = ''; renderRandom(); return; }
+    // 详情照片：1 张全宽、2 张并排各半宽，点击进入全屏看图
+    var photos = r.photos || [];
+    var photoHtml = '';
+    if (photos.length === 1) {
+      photoHtml = '<div class="dish-photos"><img class="dish-photo" src="' + photos[0] + '" alt="菜谱照片"></div>';
+    } else if (photos.length === 2) {
+      photoHtml = '<div class="dish-photos"><img class="dish-photo" src="' + photos[0] + '" alt="菜谱照片一"><img class="dish-photo" src="' + photos[1] + '" alt="菜谱照片二"></div>';
+    }
     wrap.innerHTML = '<div class="dish-card">' +
       '<div class="dh-head"><span class="dh-emoji">' + esc(r.emoji) + '</span>' +
       '<span class="dh-main"><span class="dh-name">' + esc(r.name) + '</span>' +
       '<span class="dh-cat">' + esc(r.cat) + '</span></span></div>' +
+      photoHtml +
       '<div class="dh-sec"><div class="dh-label">🥕 食材</div>' +
       '<div class="dh-body' + (r.ingredients ? '' : ' empty') + '">' + (r.ingredients ? esc(r.ingredients) : '未填写') + '</div></div>' +
       '<div class="dh-sec"><div class="dh-label">👨‍🍳 做法</div>' +
       '<div class="dh-body' + (r.steps ? '' : ' empty') + '">' + (r.steps ? esc(r.steps) : '未填写') + '</div></div>' +
       '<button type="button" class="btn block dh-again" id="btnPickAgain">🎲 不想吃这个，再抽一次</button></div>';
     $('btnPickAgain').addEventListener('click', pickRandom);
+    // 详情照片点击 → 全屏看图遮罩
+    var pimgs = wrap.querySelectorAll('.dish-photo');
+    for (var pi = 0; pi < pimgs.length; pi++) {
+      pimgs[pi].addEventListener('click', function () {
+        openImageViewer(this.getAttribute('src'));
+      });
+    }
   }
   function pickRandom() {
     var pool = S.recipes.filter(function (r) { return recentPicks.indexOf(r.id) < 0; });
@@ -247,12 +278,42 @@
     return html + '</div>';
   }
 
+  /* ---------- 照片压缩 ---------- */
+  var PHOTO_MAX_BYTES = 8 * 1024 * 1024; // 原图大小上限 8MB，超出拒绝
+  // 读取图片文件压缩为 dataURL：最长边压到 640px（不足则保持原尺寸），JPEG 质量 0.72；失败回调空串
+  function compressPhoto(file, cb) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth || img.width || 1;
+        var h = img.naturalHeight || img.height || 1;
+        var scale = Math.min(1, 640 / Math.max(w, h));
+        var cw = Math.max(1, Math.round(w * scale));
+        var ch = Math.max(1, Math.round(h * scale));
+        var canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        canvas.getContext('2d').drawImage(img, 0, 0, cw, ch);
+        var url = '';
+        try { url = canvas.toDataURL('image/jpeg', 0.72); } catch (e) { url = ''; }
+        cb(url);
+      };
+      img.onerror = function () { cb(''); };
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = function () { cb(''); };
+    reader.readAsDataURL(file);
+  }
+
   function sheetRecipeForm(rid) {
     var editing = !!rid;
     var r = editing ? S.recipe(rid) : null;
     if (editing && !r) return;
     var curCat = editing ? r.cat : '其他';
     var curEmoji = editing ? r.emoji : '🍳';
+    // 照片暂存：编辑时带出已有照片，保存时随表单一并写回
+    var pickedPhotos = (editing && r.photos) ? r.photos.slice() : [];
     openSheet(
       '<div class="f-title">' + (editing ? '编辑菜谱' : '新建菜谱') + '</div>' +
       '<div class="f-sub">' + (editing ? esc(r.name) : '记一道拿手菜：菜名、食材、做法') + '</div>' +
@@ -261,12 +322,57 @@
       '<div class="f-field"><label>分类</label>' + catChips(curCat) + '</div>' +
       '<div class="f-field"><label>食材（≤200 字）</label><textarea id="fIng" class="f-textarea" maxlength="200" placeholder="如：五花肉 500g、冰糖 20g、生抽 2 勺…">' + (editing ? esc(r.ingredients) : '') + '</textarea></div>' +
       '<div class="f-field"><label>做法步骤（≤500 字，一行一步）</label><textarea id="fSteps" class="f-textarea tall" maxlength="500" placeholder="1. 冷水下锅焯水…&#10;2. 炒糖色…">' + (editing ? esc(r.steps) : '') + '</textarea></div>' +
+      '<div class="f-field"><label>照片（最多 2 张，自动压缩保存）</label>' +
+      '<div class="photo-slots" id="photoSlots"></div>' +
+      '<input type="file" id="photoInput" accept="image/*" style="display:none"></div>' +
       (editing ? '<div class="f-acts2"><button id="fDel" class="btn danger">删除菜谱</button></div>' : '') +
       '<button id="fSave" class="btn primary block f-submit">' + (editing ? '保存' : '添加') + '</button>'
     );
+    // 渲染照片槽位：有图显示缩略图 + 右上角 × 删除；空槽显示「＋ 添加照片」
+    function renderPhotoSlots() {
+      var box = $('photoSlots');
+      if (!box) return;
+      var html = '';
+      for (var i = 0; i < 2; i++) {
+        if (pickedPhotos[i]) {
+          html += '<div class="photo-slot filled"><img src="' + pickedPhotos[i] + '" alt="菜谱照片">' +
+            '<span class="photo-del" data-act="delPhoto" data-idx="' + i + '" title="删除照片">✕</span></div>';
+        } else {
+          html += '<button type="button" class="photo-slot empty" data-act="addPhoto"><span class="photo-add">＋ 添加照片</span></button>';
+        }
+      }
+      box.innerHTML = html;
+    }
+    renderPhotoSlots();
+    // 选照片：每次 1 张，超 8MB 拒绝，读入后压缩为 dataURL
+    $('photoInput').addEventListener('change', function () {
+      var file = this.files && this.files[0];
+      this.value = ''; // 允许重复选择同一文件
+      if (!file) return;
+      if (pickedPhotos.length >= 2) { toast('最多上传 2 张照片'); return; }
+      if (file.size > PHOTO_MAX_BYTES) { toast('照片超过 8MB，请换一张小一些的'); return; }
+      compressPhoto(file, function (dataURL) {
+        if (!dataURL) { toast('照片读取失败，请重试'); return; }
+        pickedPhotos.push(dataURL);
+        renderPhotoSlots();
+      });
+    });
     var pickedCat = curCat;
     var pickedEmoji = curEmoji;
     $('sheetBody').addEventListener('click', function (e) {
+      // 照片槽位：添加 / 删除
+      var addBtn = e.target.closest('[data-act="addPhoto"]');
+      if (addBtn) {
+        if (pickedPhotos.length >= 2) { toast('最多上传 2 张照片'); return; }
+        $('photoInput').click();
+        return;
+      }
+      var delBtn = e.target.closest('[data-act="delPhoto"]');
+      if (delBtn) {
+        pickedPhotos.splice(+delBtn.dataset.idx, 1);
+        renderPhotoSlots();
+        return;
+      }
       var b1 = e.target.closest('[data-emoji]');
       if (b1) {
         pickedEmoji = b1.dataset.emoji;
@@ -293,10 +399,10 @@
       var ing = $('fIng').value.trim();
       var steps = $('fSteps').value.trim();
       if (editing) {
-        S.recipeUpdate(rid, { name: name, cat: pickedCat, emoji: pickedEmoji, ingredients: ing, steps: steps });
+        S.recipeUpdate(rid, { name: name, cat: pickedCat, emoji: pickedEmoji, ingredients: ing, steps: steps, photos: pickedPhotos });
         toast('已保存');
       } else {
-        S.recipeAdd({ name: name, cat: pickedCat, emoji: pickedEmoji, ingredients: ing, steps: steps });
+        S.recipeAdd({ name: name, cat: pickedCat, emoji: pickedEmoji, ingredients: ing, steps: steps, photos: pickedPhotos });
         toast('已添加「' + name + '」');
       }
       closeSheet();
@@ -329,7 +435,7 @@
     list.innerHTML = html;
   }
   function sheetPickRecipe(day, meal) {
-    var label = DAY_NAMES[day] + ' · ' + MEAL_NAMES[meal].replace(/^\S+\s/, '');
+    var label = DAY_NAMES[day] + ' · ' + MEAL_NAMES[meal];
     openSheet(
       '<div class="f-title">选择菜谱</div>' +
       '<div class="f-sub">' + label + '，点菜谱即排入</div>' +
@@ -468,7 +574,7 @@
       var curKey = S.weekKeyFor(state.weekOffset);
       var src = S.weekRec(curKey);
       if (!src) { toast('本周还没有排菜'); return; }
-      confirmDo('清空本周', '将清空 ' + curKey + ' 全部午餐/晚餐安排并同步到其他设备，确定？', true, function () {
+      confirmDo('清空本周', '将清空 ' + curKey + ' 全部早/午/晚餐安排并同步到其他设备，确定？', true, function () {
         S.weekClear(curKey);
         toast('已清空本周');
       });
@@ -505,6 +611,8 @@
     $('sheetMask').addEventListener('click', function (e) {
       if (e.target === this) closeSheet();
     });
+    // 全屏看图遮罩：点击任意处关闭
+    $('imgViewer').addEventListener('click', closeImageViewer);
     $('modalCancel').addEventListener('click', closeModal);
     $('modalOk').addEventListener('click', function () {
       var cb = confirmCb;

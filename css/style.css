@@ -1,5 +1,5 @@
 /* ============================================================
-   家常菜谱 family-recipe - 小家庭模块（暖橙 + 米黄纸底 + 食欲系）
+   家庭菜谱 family-recipe - 小家庭模块（暖橙 + 米黄纸底 + 食欲系）
    ============================================================ */
 :root {
   --bg: #f7f1e4;
@@ -155,6 +155,14 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .rc-ing.noing { color: var(--muted); }
+/* 菜谱卡首图缩略图（有照片时替代 emoji 图标） */
+.rc-thumb {
+  width: 48px; height: 48px; flex: none;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--primary-soft);
+}
+.rc-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* ===== 每周安排 ===== */
 .week-nav { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
@@ -208,6 +216,7 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 }
 .slot:active { background: var(--primary-soft); }
 .slot.filled { border-style: solid; border-color: #e9cfa4; background: #fff6e8; }
+.slot.m-breakfast { flex: .8; } /* 早餐槽稍窄，午/晚槽均分剩余宽度 */
 .slot-meal { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 3px; }
 .slot-name {
   display: block; font-size: 13px; font-weight: 600; color: var(--primary-deep);
@@ -279,6 +288,16 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 .dh-label { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: 1px; margin-bottom: 5px; }
 .dh-body { font-size: 13px; line-height: 1.7; color: var(--ink-2); white-space: pre-wrap; word-break: break-all; }
 .dh-body.empty { color: var(--muted); }
+/* 菜谱详情照片（1 张全宽、2 张并排各半宽） */
+.dish-photos { display: flex; gap: 8px; padding: 12px 15px 0; }
+.dish-photo {
+  flex: 1; min-width: 0;
+  height: 170px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  display: block;
+}
 
 /* ===== 空态 ===== */
 .empty-tip { text-align: center; padding: 60px 0 30px; color: var(--muted); font-size: 12px; }
@@ -441,6 +460,33 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 }
 .cat-chips button.on { background: var(--primary-soft); border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; color: var(--primary-deep); font-weight: 600; }
 
+/* ===== 菜谱照片槽位（编辑表单，最多 2 张） ===== */
+.photo-slots { display: flex; gap: 12px; }
+.photo-slot { width: 96px; height: 96px; position: relative; }
+.photo-slot.filled { border-radius: 12px; overflow: hidden; }
+.photo-slot.filled img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-del {
+  position: absolute; right: 4px; top: 4px;
+  width: 22px; height: 22px;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: rgba(61, 50, 38, .78);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+}
+.photo-del:active { background: var(--danger); }
+.photo-slot.empty {
+  display: grid; place-items: center;
+  border: 1.5px dashed #ddcfae;
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+.photo-slot.empty:active { background: var(--primary-soft); color: var(--primary-deep); }
+.photo-add { text-align: center; }
+
 /* 通用按钮 */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -474,6 +520,22 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
   text-align: center;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ===== 全屏看图遮罩 ===== */
+.img-viewer {
+  position: fixed; inset: 0;
+  background: rgba(24, 17, 9, .92);
+  z-index: 400;
+  display: none;
+  align-items: center; justify-content: center;
+  padding: 18px;
+}
+.img-viewer.show { display: flex; }
+.img-viewer img {
+  max-width: 100%; max-height: 100%;
+  border-radius: 10px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, .5);
+}
 
 /* 版本号 */
 .data-ver { position: fixed; right: 8px; bottom: 52px; font-size: 10px; color: #c2b193; z-index: 40; pointer-events: none; }

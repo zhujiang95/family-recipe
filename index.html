@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>家常菜谱</title>
-<link rel="stylesheet" href="css/style.css?v=20261223a">
+<title>家庭菜谱</title>
+<link rel="stylesheet" href="css/style.css?v=20261223b">
 </head>
 <body>
 
@@ -14,7 +14,7 @@
     <div class="brand">
       <div class="brand-seal">🍳</div>
       <div class="brand-text">
-        <h1>家常菜谱</h1>
+        <h1>家庭菜谱</h1>
         <span id="hdrSub">一菜一饭 · 一周不重样</span>
       </div>
     </div>
@@ -88,7 +88,7 @@
           <span class="mi-main">返回小家庭</span>
           <span class="mi-arrow">›</span>
         </div>
-        <div class="me-about">家常菜谱 v<span id="meVer">—</span><br>小家庭 · 家常菜谱与每周排菜，NAS 多端同步</div>
+        <div class="me-about">家庭菜谱 v<span id="meVer">—</span><br>小家庭 · 家庭菜谱与每周排菜，NAS 多端同步</div>
       </div>
     </div>
   </section>
@@ -135,13 +135,16 @@
   </div>
 </div>
 
+<!-- 全屏看图遮罩（点击任意处关闭） -->
+<div class="img-viewer" id="imgViewer"><img id="imgViewerImg" alt="菜谱照片大图"></div>
+
 <div class="toast" id="toast"></div>
 <div class="data-ver" id="dataVer"></div>
 
 <!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
 <script src="../../js/host.js?v=1.1.4"></script>
 <script src="../../js/sync.js?v=1.1.4"></script>
-<script src="js/store.js?v=20261223a"></script>
-<script src="js/app.js?v=20261223a"></script>
+<script src="js/store.js?v=20261223b"></script>
+<script src="js/app.js?v=20261223b"></script>
 </body>
 </html>
