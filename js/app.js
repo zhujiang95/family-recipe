@@ -623,7 +623,16 @@
 
   function init() {
     bind();
+    // 主页「今日菜谱」跳转：?recipe=<id> → 定位菜谱页并打开该菜谱详情
+    var jumpId = '';
+    try { jumpId = new URLSearchParams(location.search).get('recipe') || ''; } catch (e) { /* 忽略 */ }
+    var jumpHit = !!(jumpId && S.recipe(jumpId));
+    if (jumpHit) {
+      state.tab = 'recipes';
+      pushRecent(jumpId);
+    }
     render();
+    if (jumpHit) sheetRecipeForm(jumpId);
     S.onChange = render;
     if (window.XJSync) {
       window.XJSync.onChange = render;
