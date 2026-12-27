@@ -164,6 +164,91 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 }
 .rc-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
+/* ===== 冰箱（食材） ===== */
+.fr-banner {
+  display: flex; align-items: center; gap: 10px;
+  background: #fff4dd;
+  border: 1px solid #f0d6a4;
+  border-radius: 14px;
+  padding: 10px 13px;
+  margin-bottom: 12px;
+}
+.fr-banner:active { background: #ffedca; }
+.fb-icon { font-size: 20px; flex: none; }
+.fb-main { flex: 1; min-width: 0; }
+.fb-main b { display: block; font-size: 13px; color: #8a5a12; }
+.fb-sub { display: block; font-size: 11px; color: #a4804a; margin-top: 2px; }
+
+.fridge-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  padding: 12px 13px;
+  margin-bottom: 11px;
+}
+.fridge-card.out { opacity: .58; }
+.frc-head { display: flex; align-items: flex-start; gap: 9px; }
+.frc-thumb {
+  width: 44px; height: 44px; flex: none;
+  border-radius: 10px; overflow: hidden;
+  background: var(--primary-soft);
+}
+.frc-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.frc-main { flex: 1; min-width: 0; }
+.frc-name { display: block; font-size: 14.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frc-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.frc-place, .frc-qty { font-size: 10.5px; color: var(--ink-2); }
+.f-badge { flex: none; font-size: 10px; padding: 1px 8px; border-radius: 999px; font-weight: 600; }
+.f-badge.low { color: #8a5a12; background: #fff1d6; border: 1px solid #ecd3a0; }
+.f-badge.out { color: var(--muted); background: var(--bg); border: 1px solid var(--line); }
+.frc-note { display: block; margin-top: 5px; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frc-exp { display: inline-block; margin-top: 6px; font-size: 11px; color: var(--ink-2); }
+.frc-exp.warn { color: #d07a12; font-weight: 700; }
+.frc-exp.over { color: var(--danger); font-weight: 700; }
+.frc-acts { display: flex; gap: 8px; margin-top: 9px; }
+.frc-acts .btn { padding: 5px 13px; font-size: 12px; border-radius: 10px; }
+
+/* 采购清单折叠区（纯派生视图） */
+.shop-card {
+  background: var(--surface);
+  border: 1px dashed #ddcfae;
+  border-radius: 14px;
+  margin-top: 4px;
+  overflow: hidden;
+}
+.shop-head {
+  width: 100%;
+  display: flex; align-items: center; gap: 8px;
+  padding: 11px 14px;
+  font-size: 13px; font-weight: 700; color: var(--ink-2);
+}
+.shop-count {
+  flex: none; font-size: 10.5px; color: var(--primary-deep);
+  background: var(--primary-soft);
+  border-radius: 999px; padding: 1px 8px;
+}
+.shop-arrow { margin-left: auto; color: var(--muted); font-size: 12px; }
+.shop-list { padding: 0 14px 6px; }
+.shop-line {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 12.5px;
+}
+.shop-line:last-child { border-bottom: none; }
+.sl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-tag {
+  flex: none; font-size: 10.5px; color: #a4804a;
+  background: #fff4dd; border-radius: 999px; padding: 1px 8px;
+}
+.shop-copy { margin: 8px 14px 12px; width: calc(100% - 28px); }
+.shop-empty { padding: 4px 14px 14px; font-size: 12px; color: var(--muted); }
+
+/* 表单两列（数量/单位、购入/到期） */
+.f-row { display: flex; gap: 10px; }
+.f-row .f-col { flex: 1; min-width: 0; }
+
 /* ===== 每周安排 ===== */
 .week-nav { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .wn-btn {

@@ -1,7 +1,8 @@
 /* ===== 家庭菜谱 family-recipe · 页面交互 =====
- * 四个标签页：菜谱（增删改查/收藏置顶/搜索/分类筛选/照片）/ 每周安排（7 天早/午/晚餐排菜、翻周、复制上周、清空本周）/
+ * 五个标签页：菜谱（增删改查/收藏置顶/搜索/分类筛选/照片）/ 每周安排（7 天早/午/晚餐排菜、翻周、复制上周、清空本周）/
+ * 冰箱（食材增删改查/搜索筛选/出库入库扣减/临期提醒/采购清单，临期经 cal-sync.js 同步到宿主日历）/
  * 随机推荐（今天吃啥？排除最近 3 次推荐）/ 我的（同步说明与备份）。
- * FAB 仅菜谱页显示（新建菜谱）。
+ * FAB 随页切换：菜谱页「＋ 菜谱」、冰箱页「＋ 食材」，其余页隐藏。
  */
 (function () {
   'use strict';
@@ -9,8 +10,12 @@
   var VERSION = window.FR.version;
   var S = window.FR.store;
 
-  var state = { tab: 'recipes', q: '', cat: '全部', weekOffset: 0, pickQ: '', pickedId: '' };
-  // tab: recipes | week | random | me
+  var state = {
+    tab: 'recipes', q: '', cat: '全部', weekOffset: 0, pickQ: '', pickedId: '',
+    fq: '', fPlace: '全部', fExpOnly: false, fShopOpen: false
+  };
+  // tab: recipes | week | fridge | random | me
+  // fq=冰箱搜索词 fPlace=存放位置筛选 fExpOnly=只看临期 fShopOpen=采购清单展开态
 
   /* ---------- 随机推荐历史（纯本地偏好，不同步） ---------- */
   var KEY_RECENT = 'fr_recent_pick_v1';
@@ -28,6 +33,7 @@
   var DAY_NAMES = { '1': '周一', '2': '周二', '3': '周三', '4': '周四', '5': '周五', '6': '周六', '7': '周日' };
   var MEAL_NAMES = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' }; // 选菜弹层里的餐次名
   var SLOT_TAGS = { breakfast: '早', lunch: '午', dinner: '晚' }; // 排菜网格槽位短标签
+  var CAT_ICONS = { '蔬菜': '🥬', '水果': '🍎', '肉禽': '🍖', '水产': '🐟', '蛋奶': '🥛', '冷冻': '🧊', '调味': '🧂', '干货': '🫘', '其他': '🍽️' }; // 冰箱食材分类图标
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -170,6 +176,151 @@
       '</button>';
   }
 
+  /* ---------- 渲染：冰箱页 ---------- */
+  function renderFridgeChips() {
+    var html = '<button type="button" class="cat-chip' + (state.fPlace === '全部' ? ' on' : '') + '" data-fplace="全部">全部</button>';
+    S.PLACES.forEach(function (p) {
+      html += '<button type="button" class="cat-chip' + (state.fPlace === p ? ' on' : '') + '" data-fplace="' + p + '">' + p + '</button>';
+    });
+    html += '<button type="button" class="cat-chip' + (state.fExpOnly ? ' on' : '') + '" data-fexp="1">⏰ 临期</button>';
+    $('fridgeChips').innerHTML = html;
+  }
+  // 到期展示：cls ''|'warn'（<=3 天橙）|'over'（已过期红）；未填到期日 txt 为空
+  function expireInfo(it) {
+    if (!it.expireDate) return { cls: '', txt: '' };
+    var left = S.diffDays(S.todayStr(), it.expireDate);
+    if (left < 0) return { cls: 'over', txt: '已过期 ' + (-left) + ' 天' };
+    if (left === 0) return { cls: 'warn', txt: '今天到期' };
+    if (left <= 3) return { cls: 'warn', txt: '剩 ' + left + ' 天' };
+    return { cls: '', txt: '剩 ' + left + ' 天' };
+  }
+  function stockBadge(it) {
+    if (it.stock === 'out') return '<span class="f-badge out">已出完</span>';
+    if (it.stock === 'low') return '<span class="f-badge low">库存不足</span>';
+    return '';
+  }
+  function renderFridgeBanner() {
+    var exp = S.expiring(3);
+    if (!exp.length) { $('fridgeBanner').innerHTML = ''; return; }
+    var names = exp.slice(0, 4).map(function (it) { return esc(it.name); }).join('、');
+    if (exp.length > 4) names += ' 等';
+    $('fridgeBanner').innerHTML =
+      '<div class="fr-banner" data-act="fExpFilter">' +
+      '<span class="fb-icon">⏰</span>' +
+      '<span class="fb-main"><b>' + exp.length + ' 样食材临期</b>' +
+      '<span class="fb-sub">' + names + '，尽快吃掉 · 点这里只看临期</span></span></div>';
+  }
+  function renderFridgeList() {
+    var wrap = $('fridgeWrap');
+    if (!S.fridgeList().length) {
+      wrap.innerHTML = '<div class="empty-tip"><div class="empty-art">🧊</div>' +
+        '冰箱还是空的<br>点右下角「＋ 食材」录入第一样食材</div>';
+      $('dataVer').textContent = S.metaFridge.ver || '';
+      return;
+    }
+    var q = state.fq.trim().toLowerCase();
+    var arr = S.fridgeList({ q: state.fq, place: state.fPlace, expOnly: state.fExpOnly });
+    if (!arr.length) {
+      wrap.innerHTML = '<div class="empty-tip"><div class="empty-art">🔍</div>没有匹配的食材</div>';
+      return;
+    }
+    var html = '';
+    arr.forEach(function (it) {
+      var e = expireInfo(it);
+      var lead = it.photo
+        ? '<span class="frc-thumb"><img src="' + it.photo + '" alt="食材照片"></span>'
+        : '<span class="rc-emoji">' + (CAT_ICONS[it.cat] || '🥬') + '</span>';
+      var qtyTxt = it.qty === null ? '' :
+        '<span class="frc-qty">库存 ' + it.qty + (it.unit ? ' ' + esc(it.unit) : '') + '</span>';
+      var expTxt = it.expireDate
+        ? '<span class="frc-exp ' + e.cls + '">⏳ ' + it.expireDate + '（' + e.txt + '）</span>'
+        : '';
+      html += '<div class="fridge-card' + (it.stock === 'out' ? ' out' : '') + '" data-fid="' + it.id + '">' +
+        '<div class="frc-head">' + lead +
+        '<span class="frc-main">' +
+        '<span class="frc-name">' + hl(it.name, q) + '</span>' +
+        '<span class="frc-meta"><span class="rc-cat">' + esc(it.cat) + '</span>' +
+        '<span class="frc-place">📍 ' + esc(it.place) + '</span>' + qtyTxt + stockBadge(it) + '</span>' +
+        (it.note ? '<span class="frc-note">📝 ' + hl(it.note, q) + '</span>' : '') +
+        expTxt +
+        '</span></div>' +
+        '<div class="frc-acts">' +
+        (it.qty !== null
+          ? '<button type="button" class="btn" data-act="fUse">－ 出库</button>' +
+            '<button type="button" class="btn" data-act="fAdd">＋ 入库</button>'
+          : '') +
+        '<button type="button" class="btn" data-act="fEdit">✏️ 编辑</button>' +
+        '</div></div>';
+    });
+    wrap.innerHTML = html;
+    $('dataVer').textContent = S.metaFridge.ver || '';
+  }
+  // 采购清单（纯派生视图，不持久化）：出完 / 库存不足 / 临期 的食材
+  function purchaseArr() {
+    var exp = {};
+    S.expiring(3).forEach(function (it) { exp[it.id] = 1; });
+    function rank(x) { return x.stock === 'out' ? 0 : x.stock === 'low' ? 1 : 2; }
+    return S.fridgeList().filter(function (it) {
+      return it.stock === 'out' || it.stock === 'low' || exp[it.id];
+    }).sort(function (a, b) { return rank(a) - rank(b) || a.name.localeCompare(b.name); });
+  }
+  function purchaseTag(it, expMap) {
+    if (it.stock === 'out') return '已出完';
+    if (it.stock === 'low') return '库存不足';
+    if (expMap[it.id]) return '临期';
+    return '';
+  }
+  function renderShopList() {
+    var wrap = $('shopWrap');
+    if (!S.fridgeList().length) { wrap.innerHTML = ''; return; }
+    var arr = purchaseArr();
+    var exp = {};
+    S.expiring(3).forEach(function (it) { exp[it.id] = 1; });
+    var html = '<div class="shop-card"><button type="button" class="shop-head" data-act="fShopToggle">🧾 采购清单' +
+      (arr.length ? '<span class="shop-count">' + arr.length + '</span>' : '') +
+      '<span class="shop-arrow">' + (state.fShopOpen ? '▴' : '▾') + '</span></button>';
+    if (state.fShopOpen) {
+      if (!arr.length) {
+        html += '<div class="shop-empty">暂无待采购食材，冰箱状态良好～</div>';
+      } else {
+        html += '<div class="shop-list">';
+        arr.forEach(function (it) {
+          html += '<div class="shop-line"><span class="sl-name">' + esc(it.name) +
+            (it.qty !== null ? ' ' + it.qty + esc(it.unit) : '') + '</span>' +
+            '<span class="sl-tag">' + purchaseTag(it, exp) + '</span></div>';
+        });
+        html += '</div><button type="button" class="btn block shop-copy" data-act="fShopCopy">📋 一键复制清单</button>';
+      }
+    }
+    wrap.innerHTML = html + '</div>';
+  }
+  function copyShopList() {
+    var arr = purchaseArr();
+    if (!arr.length) { toast('暂无待采购食材'); return; }
+    var exp = {};
+    S.expiring(3).forEach(function (it) { exp[it.id] = 1; });
+    var lines = arr.map(function (it) {
+      var qty = it.qty !== null ? (' ' + it.qty + (it.unit || '')) : '';
+      return '· ' + it.name + qty + '（' + purchaseTag(it, exp) + '）';
+    });
+    var text = '🧾 采购清单 ' + S.todayStr() + '\n' + lines.join('\n');
+    if (!navigator.clipboard || !navigator.clipboard.writeText) {
+      toast('复制失败，当前浏览器不支持剪贴板');
+      return;
+    }
+    navigator.clipboard.writeText(text).then(function () {
+      toast('已复制采购清单');
+    }, function () {
+      toast('复制失败，请手动复制');
+    });
+  }
+  function renderFridge() {
+    renderFridgeChips();
+    renderFridgeBanner();
+    renderFridgeList();
+    renderShopList();
+  }
+
   /* ---------- 渲染：随机推荐页 ---------- */
   function renderRandom() {
     var wrap = $('randomWrap');
@@ -244,9 +395,11 @@
     });
     var fab = $('fab');
     if (state.tab === 'recipes') { fab.style.display = ''; fab.textContent = '＋ 菜谱'; }
+    else if (state.tab === 'fridge') { fab.style.display = ''; fab.textContent = '＋ 食材'; }
     else fab.style.display = 'none';
     if (state.tab === 'recipes') renderRecipes();
     else if (state.tab === 'week') renderWeek();
+    else if (state.tab === 'fridge') renderFridge();
     else if (state.tab === 'random') renderRandom();
     else renderMe();
   }
@@ -412,6 +565,118 @@
     if (!editing) $('fName').focus();
   }
 
+  /* ---------- 冰箱食材表单弹层（新建 / 编辑） ---------- */
+  var fridgePhotoCb = null; // 当前食材表单的照片回调（#fridgePhotoInput 页面级共用，一次性）
+  function chipsPick(containerId, attr, val) {
+    $(containerId).querySelectorAll('[' + attr + ']').forEach(function (x) {
+      x.classList.toggle('on', x.getAttribute(attr) === val);
+    });
+  }
+  function openFridgeForm(fid) {
+    var editing = !!fid;
+    var it = editing ? S.fridgeItem(fid) : null;
+    if (editing && !it) return;
+    var curCat = editing ? it.cat : '蔬菜';
+    var curPlace = editing ? it.place : '冷藏';
+    var curStock = editing ? it.stock : 'ok';
+    var pickedPhoto = (editing && it.photo) ? it.photo : '';
+    openSheet(
+      '<div class="f-title">' + (editing ? '编辑食材' : '记一样食材') + '</div>' +
+      '<div class="f-sub">' + (editing ? esc(it.name) : '进冰箱先登记：名称、位置、到期日') + '</div>' +
+      '<div class="f-field"><label>名称（≤30 字）</label><input id="fName" class="f-input" maxlength="30" placeholder="如：鸡蛋、西红柿"' + (editing ? ' value="' + esc(it.name) + '"' : '') + '></div>' +
+      '<div class="f-field"><label>照片（1 张，自动压缩保存）</label>' +
+      '<div class="photo-slots" id="fPhotoSlots"></div></div>' +
+      '<div class="f-field"><label>分类</label><div class="cat-chips" id="fCatChips">' +
+      S.FCATS.map(function (c) { return '<button type="button" data-fcat="' + c + '"' + (c === curCat ? ' class="on"' : '') + '>' + c + '</button>'; }).join('') +
+      '</div></div>' +
+      '<div class="f-field"><label>存放位置</label><div class="cat-chips" id="fPlaceChips">' +
+      S.PLACES.map(function (p) { return '<button type="button" data-fplace="' + p + '"' + (p === curPlace ? ' class="on"' : '') + '>' + p + '</button>'; }).join('') +
+      '</div></div>' +
+      '<div class="f-field f-row"><div class="f-col"><label>数量（留空不记数量）</label><input id="fQty" class="f-input" type="number" inputmode="decimal" min="0" step="any" placeholder="如：5"' + (editing && it.qty !== null ? ' value="' + it.qty + '"' : '') + '></div>' +
+      '<div class="f-col"><label>单位（≤6 字）</label><input id="fUnit" class="f-input" maxlength="6" placeholder="如：个、盒、斤"' + (editing ? ' value="' + esc(it.unit) + '"' : '') + '></div></div>' +
+      '<div class="f-field f-row"><div class="f-col"><label>购入日期</label><input id="fBuy" class="f-input" type="date" value="' + (editing ? it.buyDate : S.todayStr()) + '"></div>' +
+      '<div class="f-col"><label>保质期至</label><input id="fExp" class="f-input" type="date" value="' + (editing ? it.expireDate : '') + '"></div></div>' +
+      '<div class="f-field"><label>库存状态</label><div class="cat-chips" id="fStockChips">' +
+      [['ok', '存量正常'], ['low', '库存不足'], ['out', '已出完']].map(function (p) {
+        return '<button type="button" data-fstock="' + p[0] + '"' + (p[0] === curStock ? ' class="on"' : '') + '>' + p[1] + '</button>';
+      }).join('') +
+      '</div></div>' +
+      '<div class="f-field"><label>备注（≤60 字）</label><input id="fNote" class="f-input" maxlength="60" placeholder="如：妈妈牌土鸡蛋"' + (editing ? ' value="' + esc(it.note) + '"' : '') + '></div>' +
+      (editing ? '<div class="f-acts2"><button id="fDel" class="btn danger">删除食材</button></div>' : '') +
+      '<button id="fSave" class="btn primary block f-submit">' + (editing ? '保存' : '添加') + '</button>'
+    );
+    var pickedCat = curCat;
+    var pickedPlace = curPlace;
+    var pickedStock = curStock;
+    function renderPhotoSlot() {
+      var box = $('fPhotoSlots');
+      if (!box) return;
+      box.innerHTML = pickedPhoto
+        ? '<div class="photo-slot filled"><img src="' + pickedPhoto + '" alt="食材照片">' +
+          '<span class="photo-del" data-act="fDelPhoto" title="删除照片">✕</span></div>'
+        : '<button type="button" class="photo-slot empty" data-act="fAddPhoto"><span class="photo-add">＋ 添加照片</span></button>';
+    }
+    renderPhotoSlot();
+    $('sheetBody').addEventListener('click', function (e) {
+      if (e.target.closest('[data-act="fAddPhoto"]')) {
+        fridgePhotoCb = function (file) {
+          compressPhoto(file, function (dataURL) {
+            if (!dataURL) { toast('照片读取失败，请重试'); return; }
+            pickedPhoto = dataURL;
+            renderPhotoSlot();
+          });
+        };
+        $('fridgePhotoInput').click();
+        return;
+      }
+      if (e.target.closest('[data-act="fDelPhoto"]')) {
+        pickedPhoto = '';
+        renderPhotoSlot();
+        return;
+      }
+      var b1 = e.target.closest('#fCatChips [data-fcat]');
+      if (b1) { pickedCat = b1.dataset.fcat; chipsPick('fCatChips', 'data-fcat', pickedCat); return; }
+      var b2 = e.target.closest('#fPlaceChips [data-fplace]');
+      if (b2) { pickedPlace = b2.dataset.fplace; chipsPick('fPlaceChips', 'data-fplace', pickedPlace); return; }
+      var b3 = e.target.closest('#fStockChips [data-fstock]');
+      if (b3) { pickedStock = b3.dataset.fstock; chipsPick('fStockChips', 'data-fstock', pickedStock); return; }
+      if (e.target.closest('#fDel')) {
+        confirmDo('删除食材', '将删除「' + it.name + '」并同步到其他设备（删除优先合并），已生成的日历临期事项会一并撤销，确定？', true, function () {
+          S.fridgeRemove(fid);
+          closeSheet();
+          toast('已删除');
+        });
+      }
+    });
+    function save() {
+      var name = $('fName').value.trim();
+      if (!name) { toast('请输入食材名称'); return; }
+      var qtyRaw = $('fQty').value.trim();
+      var patch = {
+        name: name,
+        cat: pickedCat,
+        qty: qtyRaw === '' ? null : Math.max(0, Math.round((+qtyRaw || 0) * 100) / 100),
+        unit: $('fUnit').value.trim(),
+        place: pickedPlace,
+        buyDate: $('fBuy').value || '',
+        expireDate: $('fExp').value || '',
+        stock: pickedStock,
+        photo: pickedPhoto,
+        note: $('fNote').value.trim()
+      };
+      if (editing) {
+        S.fridgeUpdate(fid, patch);
+        toast('已保存');
+      } else {
+        S.fridgeAdd(patch);
+        toast('已添加「' + name + '」');
+      }
+      closeSheet();
+    }
+    $('fSave').addEventListener('click', save);
+    if (!editing) $('fName').focus();
+  }
+
   /* ---------- 每周安排：槽位菜谱选择器 ---------- */
   function renderPickList() {
     var q = state.pickQ.trim().toLowerCase();
@@ -494,11 +759,11 @@
       reader.onload = function () {
         var obj = null;
         try { obj = JSON.parse(reader.result); } catch (e) { /* 忽略 */ }
-        if (!obj || (!Array.isArray(obj.recipes) && !Array.isArray(obj.weeks))) {
+        if (!obj || (!Array.isArray(obj.recipes) && !Array.isArray(obj.weeks) && !Array.isArray(obj.fridge))) {
           toast('备份文件格式不对');
           return;
         }
-        confirmDo('导入备份', '将按 id / 周标识并集合并到现有数据（不覆盖已有内容），确定？', false, function () {
+        confirmDo('导入备份', '将按 id / 周标识并集合并到现有数据（不覆盖已有内容，食材删除优先），确定？', false, function () {
           S.importJSON(obj);
           toast('导入完成');
         });
@@ -518,6 +783,7 @@
 
     $('fab').addEventListener('click', function () {
       if (state.tab === 'recipes') sheetRecipeForm(null);
+      else if (state.tab === 'fridge') openFridgeForm(null);
     });
 
     $('btnHome').addEventListener('click', function () {
@@ -555,6 +821,63 @@
       $('qRecipes').value = '';
       $('qRecipesClear').style.display = 'none';
       renderRecipes();
+    });
+
+    // 冰箱页：搜索 / 筛选 chips / 临期横幅 / 卡片出入库与编辑 / 采购清单
+    $('qFridge').addEventListener('input', function () {
+      state.fq = this.value;
+      $('qFridgeClear').style.display = this.value ? '' : 'none';
+      renderFridgeList();
+    });
+    $('qFridgeClear').addEventListener('click', function () {
+      state.fq = '';
+      $('qFridge').value = '';
+      $('qFridgeClear').style.display = 'none';
+      renderFridgeList();
+    });
+    $('fridgeChips').addEventListener('click', function (e) {
+      var bp = e.target.closest('[data-fplace]');
+      if (bp) { state.fPlace = bp.dataset.fplace; renderFridge(); return; }
+      if (e.target.closest('[data-fexp]')) { state.fExpOnly = !state.fExpOnly; renderFridge(); }
+    });
+    $('fridgeBanner').addEventListener('click', function (e) {
+      if (e.target.closest('[data-act="fExpFilter"]')) {
+        state.fExpOnly = true;
+        renderFridge();
+      }
+    });
+    $('fridgeWrap').addEventListener('click', function (e) {
+      var card = e.target.closest('.fridge-card');
+      if (!card) return;
+      var fid = card.dataset.fid;
+      if (e.target.closest('[data-act="fUse"]')) {
+        var left = S.fridgeUse(fid, 1);
+        if (left === null) toast('未记数量，请编辑补充');
+        else if (left === 0) toast('已出库，库存清零');
+        else toast('已出库，剩 ' + left);
+        return;
+      }
+      if (e.target.closest('[data-act="fAdd"]')) {
+        var v = S.fridgeRestock(fid, 1);
+        if (v === null) toast('未记数量，请编辑补充');
+        else toast('已入库，库存 ' + v);
+        return;
+      }
+      openFridgeForm(fid);
+    });
+    $('shopWrap').addEventListener('click', function (e) {
+      if (e.target.closest('[data-act="fShopToggle"]')) { state.fShopOpen = !state.fShopOpen; renderShopList(); return; }
+      if (e.target.closest('[data-act="fShopCopy"]')) copyShopList();
+    });
+    // 食材照片输入（页面级隐藏 input，表单通过 fridgePhotoCb 回调取图）
+    $('fridgePhotoInput').addEventListener('change', function () {
+      var file = this.files && this.files[0];
+      this.value = ''; // 允许重复选择同一文件
+      if (!file || !fridgePhotoCb) return;
+      var cb = fridgePhotoCb;
+      fridgePhotoCb = null;
+      if (file.size > PHOTO_MAX_BYTES) { toast('照片超过 8MB，请换一张小一些的'); return; }
+      cb(file);
     });
 
     // 每周安排页：翻周 / 复制上周 / 清空本周 / 槽位
@@ -599,7 +922,7 @@
     $('opExport').addEventListener('click', exportBackup);
     $('opImport').addEventListener('click', function () { $('importInput').click(); });
     $('opClear').addEventListener('click', function () {
-      confirmDo('清空数据', '将删除全部菜谱与每周排菜并同步到其他设备，确定？', true, function () {
+      confirmDo('清空数据', '将删除全部菜谱、每周排菜与冰箱食材并同步到其他设备，确定？', true, function () {
         S.clearAll();
         toast('已清空');
       });
@@ -621,6 +944,14 @@
     });
   }
 
+  /* ---------- 刷新（含冰箱→日历临期对账） ---------- */
+  // 冰箱数据变更（增删改/出库入库/远端落地）后都会经 onChange 走到这里，
+  // cal-sync.js 按签名幂等对账：临期写入日历，过期/出完/删除撤销
+  function refresh() {
+    if (window.FRC && window.FRC.syncFridge) window.FRC.syncFridge();
+    render();
+  }
+
   function init() {
     bind();
     // 主页「今日菜谱」跳转：?recipe=<id> → 定位菜谱页并打开该菜谱详情
@@ -631,11 +962,11 @@
       state.tab = 'recipes';
       pushRecent(jumpId);
     }
-    render();
+    refresh();
     if (jumpHit) sheetRecipeForm(jumpId);
-    S.onChange = render;
+    S.onChange = refresh;
     if (window.XJSync) {
-      window.XJSync.onChange = render;
+      window.XJSync.onChange = refresh;
       window.XJSync.init();
     }
     window.addEventListener('focus', render);
