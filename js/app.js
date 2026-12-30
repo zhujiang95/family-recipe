@@ -428,30 +428,12 @@
     return html + '</div>';
   }
 
-  /* ---------- 照片压缩 ---------- */
-  var PHOTO_MAX_BYTES = 8 * 1024 * 1024; // 原图大小上限 8MB，超出拒绝
-  // 读取图片文件压缩为 dataURL：最长边压到 640px（不足则保持原尺寸），JPEG 质量 0.72；失败回调空串
-  function compressPhoto(file, cb) {
+  /* ---------- 照片读取（规范 3.5：原图直存，不压缩不转码，2026-12-30 起） ---------- */
+  var PHOTO_MAX_BYTES = 8 * 1024 * 1024; // 大小上限 8MB，超出拒绝（防异常大文件拖垮同步/存储）
+  // 原图直读为 dataURL（仅做预览；落盘时经 dataUrlToBlob 还原原始字节与 mime），失败回调空串
+  function readPhoto(file, cb) {
     var reader = new FileReader();
-    reader.onload = function () {
-      var img = new Image();
-      img.onload = function () {
-        var w = img.naturalWidth || img.width || 1;
-        var h = img.naturalHeight || img.height || 1;
-        var scale = Math.min(1, 640 / Math.max(w, h));
-        var cw = Math.max(1, Math.round(w * scale));
-        var ch = Math.max(1, Math.round(h * scale));
-        var canvas = document.createElement('canvas');
-        canvas.width = cw;
-        canvas.height = ch;
-        canvas.getContext('2d').drawImage(img, 0, 0, cw, ch);
-        var url = '';
-        try { url = canvas.toDataURL('image/jpeg', 0.72); } catch (e) { url = ''; }
-        cb(url);
-      };
-      img.onerror = function () { cb(''); };
-      img.src = String(reader.result || '');
-    };
+    reader.onload = function () { cb(String(reader.result || '')); };
     reader.onerror = function () { cb(''); };
     reader.readAsDataURL(file);
   }
@@ -514,8 +496,18 @@
     if (!window.XJFiles || !p || typeof p !== 'string') return Promise.resolve(p || '');
     var blob = dataUrlToBlob(p);
     if (!blob) return Promise.resolve(p);
-    return XJFiles.save('pic/recipe', blob, baseName + '-' + Date.now().toString(36) + '.jpg')
+    return XJFiles.save('pic/recipe', blob, baseName + '-' + Date.now().toString(36) + '.' + mimeExt(blob.type))
       .catch(function () { return p; }); // 保存失败回退旧格式，不阻断保存
+  }
+  // 扩展名按 blob mime 映射（原图保留原格式，不再统一转 JPEG；未知类型兜底 jpg）
+  function mimeExt(mime) {
+    var m = String(mime || '').toLowerCase();
+    if (m.indexOf('png') >= 0) return 'png';
+    if (m.indexOf('webp') >= 0) return 'webp';
+    if (m.indexOf('gif') >= 0) return 'gif';
+    if (m.indexOf('heic') >= 0 || m.indexOf('heif') >= 0) return 'heic';
+    if (m.indexOf('bmp') >= 0) return 'bmp';
+    return 'jpg';
   }
   // 历史数据迁移：把 JSON 里的 dataURL 照片搬到文件服务（幂等，元数据自动跳过）
   function migratePhotos() {
@@ -563,7 +555,7 @@
       '<div class="f-title">' + (editing ? '编辑菜谱' : '新建菜谱') + '</div>' +
       '<div class="f-sub">' + (editing ? esc(r.name) : '记一道拿手菜：菜名、食材、做法') + '</div>' +
       '<div class="f-field"><label>菜名（≤30 字）</label><input id="fName" class="f-input" maxlength="30" placeholder="如：红烧肉"' + (editing ? ' value="' + esc(r.name) + '"' : '') + '></div>' +
-      '<div class="f-field"><label>照片（最多 2 张，自动压缩保存）</label>' +
+      '<div class="f-field"><label>照片（最多 2 张，原图保存）</label>' +
       '<div class="photo-slots" id="photoSlots"></div>' +
       '<input type="file" id="photoInput" accept="image/*" style="display:none"></div>' +
       '<div class="f-field"><label>图标</label>' + emojiChips(curEmoji) + '</div>' +
@@ -596,14 +588,14 @@
       }
     }
     renderPhotoSlots();
-    // 选照片：每次 1 张，超 8MB 拒绝，读入后压缩为 dataURL
+    // 选照片：每次 1 张，超 8MB 拒绝，原图直读为 dataURL（规范 3.5 不压缩）
     $('photoInput').addEventListener('change', function () {
       var file = this.files && this.files[0];
       this.value = ''; // 允许重复选择同一文件
       if (!file) return;
       if (pickedPhotos.length >= 2) { toast('最多上传 2 张照片'); return; }
       if (file.size > PHOTO_MAX_BYTES) { toast('照片超过 8MB，请换一张小一些的'); return; }
-      compressPhoto(file, function (dataURL) {
+      readPhoto(file, function (dataURL) {
         if (!dataURL) { toast('照片读取失败，请重试'); return; }
         pickedPhotos.push(dataURL);
         renderPhotoSlots();
@@ -691,7 +683,7 @@
       '<div class="f-title">' + (editing ? '编辑食材' : '记一样食材') + '</div>' +
       '<div class="f-sub">' + (editing ? esc(it.name) : '进冰箱先登记：名称、位置、到期日') + '</div>' +
       '<div class="f-field"><label>名称（≤30 字）</label><input id="fName" class="f-input" maxlength="30" placeholder="如：鸡蛋、西红柿"' + (editing ? ' value="' + esc(it.name) + '"' : '') + '></div>' +
-      '<div class="f-field"><label>照片（1 张，自动压缩保存）</label>' +
+      '<div class="f-field"><label>照片（1 张，原图保存）</label>' +
       '<div class="photo-slots" id="fPhotoSlots"></div></div>' +
       '<div class="f-field"><label>分类</label><div class="cat-chips" id="fCatChips">' +
       S.FCATS.map(function (c) { return '<button type="button" data-fcat="' + c + '"' + (c === curCat ? ' class="on"' : '') + '>' + c + '</button>'; }).join('') +
@@ -732,7 +724,7 @@
     $('sheetBody').addEventListener('click', function (e) {
       if (e.target.closest('[data-act="fAddPhoto"]')) {
         fridgePhotoCb = function (file) {
-          compressPhoto(file, function (dataURL) {
+          readPhoto(file, function (dataURL) {
             if (!dataURL) { toast('照片读取失败，请重试'); return; }
             pickedPhoto = dataURL;
             renderPhotoSlot();
