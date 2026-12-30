@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>家庭菜谱</title>
-<link rel="stylesheet" href="css/style.css?v=20261227b">
+<link rel="stylesheet" href="css/style.css?v=20261230d">
 <!-- 暗夜模式：宿主主题脚本优先（主壳内嵌）；独立运行 404 时由模块内 js/theme.js 兜底（幂等，不重复接线） -->
 <script src="../../js/theme.js"></script>
 <script src="js/theme.js?v=20261227a"></script>
@@ -163,8 +163,10 @@
 <!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
 <script src="../../js/host.js?v=2.0.0"></script>
 <script src="../../js/sync.js?v=1.5.0"></script>
-<script src="js/store.js?v=20261227a"></script>
+<!-- 统一文件服务（规范 3.5）：照片存 NAS pic/recipe/ + IndexedDB 兜底，JSON 只存元数据 -->
+<script src="../../js/fileservice.js?v=1.0.0"></script>
+<script src="js/store.js?v=20261230d"></script>
 <script src="js/cal-sync.js?v=20261227a"></script>
-<script src="js/app.js?v=20261227a"></script>
+<script src="js/app.js?v=20261230d"></script>
 </body>
 </html>

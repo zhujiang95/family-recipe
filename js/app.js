@@ -124,9 +124,9 @@
     arr.forEach(function (r) {
       var d = r.ts ? new Date(r.ts) : null;
       var dateTxt = d ? (d.getMonth() + 1) + '月' + d.getDate() + '日录入' : '';
-      // 卡头：有照片显示首图缩略图，否则显示 emoji 图标
+      // 卡头：有照片显示首图缩略图（点击放大），否则显示 emoji 图标
       var lead = (r.photos && r.photos.length)
-        ? '<span class="rc-thumb"><img src="' + r.photos[0] + '" alt="菜谱照片"></span>'
+        ? '<span class="rc-thumb">' + photoImgTag(r.photos[0], 'rc-photo', '菜谱照片', 'r|' + r.id + '|0') + '</span>'
         : '<span class="rc-emoji">' + esc(r.emoji) + '</span>';
       html += '<div class="recipe-card" data-rid="' + r.id + '">' +
         '<div class="rc-head">' +
@@ -139,6 +139,7 @@
         '</div>';
     });
     wrap.innerHTML = html;
+    bindPhotoViewers(wrap);
     $('dataVer').textContent = S.metaRecipes.ver || '';
   }
 
@@ -228,7 +229,7 @@
     arr.forEach(function (it) {
       var e = expireInfo(it);
       var lead = it.photo
-        ? '<span class="frc-thumb"><img src="' + it.photo + '" alt="食材照片"></span>'
+        ? '<span class="frc-thumb">' + photoImgTag(it.photo, 'frc-photo', '食材照片', 'f|' + it.id) + '</span>'
         : '<span class="rc-emoji">' + (CAT_ICONS[it.cat] || '🥬') + '</span>';
       var qtyTxt = it.qty === null ? '' :
         '<span class="frc-qty">库存 ' + it.qty + (it.unit ? ' ' + esc(it.unit) : '') + '</span>';
@@ -253,6 +254,7 @@
         '</div></div>';
     });
     wrap.innerHTML = html;
+    bindPhotoViewers(wrap);
     $('dataVer').textContent = S.metaFridge.ver || '';
   }
   // 采购清单（纯派生视图，不持久化）：出完 / 库存不足 / 临期 的食材
@@ -340,13 +342,14 @@
     }
     var r = S.recipe(state.pickedId);
     if (!r) { state.pickedId = ''; renderRandom(); return; }
-    // 详情照片：1 张全宽、2 张并排各半宽，点击进入全屏看图
+    // 详情照片：1 张全宽、2 张并排各半宽，点击全屏看图（bindPhotoViewers 统一绑定）
     var photos = r.photos || [];
     var photoHtml = '';
     if (photos.length === 1) {
-      photoHtml = '<div class="dish-photos"><img class="dish-photo" src="' + photos[0] + '" alt="菜谱照片"></div>';
+      photoHtml = '<div class="dish-photos">' + photoImgTag(photos[0], 'dish-photo', '菜谱照片', 'r|' + r.id + '|0') + '</div>';
     } else if (photos.length === 2) {
-      photoHtml = '<div class="dish-photos"><img class="dish-photo" src="' + photos[0] + '" alt="菜谱照片一"><img class="dish-photo" src="' + photos[1] + '" alt="菜谱照片二"></div>';
+      photoHtml = '<div class="dish-photos">' + photoImgTag(photos[0], 'dish-photo', '菜谱照片一', 'r|' + r.id + '|0') +
+        photoImgTag(photos[1], 'dish-photo', '菜谱照片二', 'r|' + r.id + '|1') + '</div>';
     }
     wrap.innerHTML = '<div class="dish-card">' +
       '<div class="dh-head"><span class="dh-emoji">' + esc(r.emoji) + '</span>' +
@@ -359,13 +362,7 @@
       '<div class="dh-body' + (r.steps ? '' : ' empty') + '">' + (r.steps ? esc(r.steps) : '未填写') + '</div></div>' +
       '<button type="button" class="btn block dh-again" id="btnPickAgain">🎲 不想吃这个，再抽一次</button></div>';
     $('btnPickAgain').addEventListener('click', pickRandom);
-    // 详情照片点击 → 全屏看图遮罩
-    var pimgs = wrap.querySelectorAll('.dish-photo');
-    for (var pi = 0; pi < pimgs.length; pi++) {
-      pimgs[pi].addEventListener('click', function () {
-        openImageViewer(this.getAttribute('src'));
-      });
-    }
+    bindPhotoViewers(wrap);
   }
   function pickRandom() {
     var pool = S.recipes.filter(function (r) { return recentPicks.indexOf(r.id) < 0; });
@@ -459,14 +456,109 @@
     reader.readAsDataURL(file);
   }
 
+  /* ---------- 统一文件服务（规范 3.5）：JSON 只存元数据，原图落 NAS pic/recipe/ + IndexedDB 兜底 ---------- */
+  // 元数据判断（store.js 内的同名函数是私有的，这里用本地实现，勿引用 FR.isPhotoMeta）
+  var isPhotoMeta = function (p) { return !!(p && typeof p === 'object' && p.id && p.relPath); };
+  function dataUrlToBlob(dataURL) {
+    var parts = String(dataURL).split(',');
+    if (parts.length !== 2) return null;
+    var mime = (parts[0].match(/:(.*?);/) || ['', 'image/jpeg'])[1];
+    try {
+      var bin = atob(parts[1]);
+      var arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: mime });
+    } catch (e) { return null; }
+  }
+  var _metaIdx = {}; // 本次会话渲染过的照片元数据登记：id → meta
+  function regMeta(p) { if (isPhotoMeta(p)) _metaIdx[p.id] = p; }
+  // 照片位统一输出：旧 dataURL 直接内联；新元数据给占位 img[data-pid]，渲染后 attachAll 挂图
+  // tracking 形如 'r|<菜谱id>|<序号>' / 'f|<食材id>'，点击放大用
+  function photoImgTag(p, cls, alt, tracking) {
+    var t = tracking ? ' data-ph="' + tracking + '"' : '';
+    if (typeof p === 'string' && p) return '<img class="' + cls + '" src="' + p + '" alt="' + alt + '"' + t + '>';
+    if (isPhotoMeta(p)) {
+      regMeta(p);
+      return '<img class="' + cls + '" data-pid="' + esc(p.id) + '" alt="' + alt + '"' + t + '>';
+    }
+    return '';
+  }
+  // 渲染后调用：容器内占位图统一挂载 + 点击放大
+  function bindPhotoViewers(root) {
+    if (window.XJFiles) {
+      var imgs = root.querySelectorAll('img[data-pid]');
+      for (var i = 0; i < imgs.length; i++) {
+        var m = _metaIdx[imgs[i].getAttribute('data-pid')];
+        if (m) XJFiles.attach(imgs[i], m);
+      }
+    }
+    var vimgs = root.querySelectorAll('img[data-ph]');
+    for (var j = 0; j < vimgs.length; j++) {
+      vimgs[j].addEventListener('click', function () {
+        var key = this.getAttribute('data-ph').split('|');
+        var p = null;
+        if (key[0] === 'r') { var r = S.recipe(key[1]); p = (r && r.photos && r.photos[+key[2] || 0]) || null; }
+        else { var it = S.fridgeItem(key[1]); p = (it && it.photo) || null; }
+        if (!p) return;
+        photoUrl(p).then(function (u) { if (u) openImageViewer(u); });
+      });
+    }
+  }
+  function photoUrl(p) {
+    if (typeof p === 'string' && p) return Promise.resolve(p);
+    if (isPhotoMeta(p) && window.XJFiles && XJFiles.url) return XJFiles.url(p);
+    return Promise.resolve('');
+  }
+  // dataURL → 文件服务元数据；已是元数据/无文件服务/转换失败时原样返回
+  function persistPhoto(p, baseName) {
+    if (!window.XJFiles || !p || typeof p !== 'string') return Promise.resolve(p || '');
+    var blob = dataUrlToBlob(p);
+    if (!blob) return Promise.resolve(p);
+    return XJFiles.save('pic/recipe', blob, baseName + '-' + Date.now().toString(36) + '.jpg')
+      .catch(function () { return p; }); // 保存失败回退旧格式，不阻断保存
+  }
+  // 历史数据迁移：把 JSON 里的 dataURL 照片搬到文件服务（幂等，元数据自动跳过）
+  function migratePhotos() {
+    if (!window.XJFiles) return;
+    var jobs = [];
+    S.recipes.forEach(function (r) {
+      (r.photos || []).forEach(function (p, i) {
+        if (typeof p !== 'string' || !p) return;
+        jobs.push(persistPhoto(p, 'recipe-' + r.id).then(function (meta) {
+          if (meta === p) return 0;
+          var arr = r.photos.slice();
+          arr[i] = meta;
+          S.recipeUpdate(r.id, { photos: arr });
+          return 1;
+        }));
+      });
+    });
+    S.fridgeList().forEach(function (it) {
+      var p = it.photo;
+      if (!p || typeof p !== 'string') return;
+      jobs.push(persistPhoto(p, 'fridge-' + it.id).then(function (meta) {
+        if (meta === p) return 0;
+        S.fridgeUpdate(it.id, { photo: meta });
+        return 1;
+      }));
+    });
+    if (!jobs.length) return;
+    Promise.all(jobs).then(function (rs) {
+      var n = 0;
+      rs.forEach(function (x) { n += x; });
+      if (n) toast('已迁移 ' + n + ' 张历史照片到文件服务');
+    });
+  }
+
   function sheetRecipeForm(rid) {
     var editing = !!rid;
     var r = editing ? S.recipe(rid) : null;
     if (editing && !r) return;
     var curCat = editing ? r.cat : '其他';
     var curEmoji = editing ? r.emoji : '🍳';
-    // 照片暂存：编辑时带出已有照片，保存时随表单一并写回
+    // 照片暂存：编辑时带出已有照片（dataURL 旧格式 / 元数据新格式），保存时统一转元数据写回
     var pickedPhotos = (editing && r.photos) ? r.photos.slice() : [];
+    pickedPhotos.forEach(regMeta);
     openSheet(
       '<div class="f-title">' + (editing ? '编辑菜谱' : '新建菜谱') + '</div>' +
       '<div class="f-sub">' + (editing ? esc(r.name) : '记一道拿手菜：菜名、食材、做法') + '</div>' +
@@ -488,13 +580,20 @@
       var html = '';
       for (var i = 0; i < 2; i++) {
         if (pickedPhotos[i]) {
-          html += '<div class="photo-slot filled"><img src="' + pickedPhotos[i] + '" alt="菜谱照片">' +
+          html += '<div class="photo-slot filled">' + photoImgTag(pickedPhotos[i], '', '菜谱照片') +
             '<span class="photo-del" data-act="delPhoto" data-idx="' + i + '" title="删除照片">✕</span></div>';
         } else {
           html += '<button type="button" class="photo-slot empty" data-act="addPhoto"><span class="photo-add">＋ 添加照片</span></button>';
         }
       }
       box.innerHTML = html;
+      if (window.XJFiles) {
+        var imgs = box.querySelectorAll('img[data-pid]');
+        for (var k = 0; k < imgs.length; k++) {
+          var m = _metaIdx[imgs[k].getAttribute('data-pid')];
+          if (m) XJFiles.attach(imgs[k], m);
+        }
+      }
     }
     renderPhotoSlots();
     // 选照片：每次 1 张，超 8MB 拒绝，读入后压缩为 dataURL
@@ -551,14 +650,21 @@
       if (!name) { toast('请输入菜名'); return; }
       var ing = $('fIng').value.trim();
       var steps = $('fSteps').value.trim();
-      if (editing) {
-        S.recipeUpdate(rid, { name: name, cat: pickedCat, emoji: pickedEmoji, ingredients: ing, steps: steps, photos: pickedPhotos });
-        toast('已保存');
-      } else {
-        S.recipeAdd({ name: name, cat: pickedCat, emoji: pickedEmoji, ingredients: ing, steps: steps, photos: pickedPhotos });
-        toast('已添加「' + name + '」');
-      }
-      closeSheet();
+      // 保存前把暂存的 dataURL 统一转文件服务元数据（无文件服务/失败时保留原样）
+      $('fSave').disabled = true;
+      $('fSave').textContent = '保存中…';
+      Promise.all(pickedPhotos.map(function (p, i) {
+        return persistPhoto(p, 'recipe-' + (editing ? rid : 'new') + '-' + i);
+      })).then(function (photos) {
+        if (editing) {
+          S.recipeUpdate(rid, { name: name, cat: pickedCat, emoji: pickedEmoji, ingredients: ing, steps: steps, photos: photos });
+          toast('已保存');
+        } else {
+          S.recipeAdd({ name: name, cat: pickedCat, emoji: pickedEmoji, ingredients: ing, steps: steps, photos: photos });
+          toast('已添加「' + name + '」');
+        }
+        closeSheet();
+      });
     }
     $('fSave').addEventListener('click', save);
     $('fName').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('fIng').focus(); });
@@ -580,6 +686,7 @@
     var curPlace = editing ? it.place : '冷藏';
     var curStock = editing ? it.stock : 'ok';
     var pickedPhoto = (editing && it.photo) ? it.photo : '';
+    regMeta(pickedPhoto);
     openSheet(
       '<div class="f-title">' + (editing ? '编辑食材' : '记一样食材') + '</div>' +
       '<div class="f-sub">' + (editing ? esc(it.name) : '进冰箱先登记：名称、位置、到期日') + '</div>' +
@@ -612,9 +719,14 @@
       var box = $('fPhotoSlots');
       if (!box) return;
       box.innerHTML = pickedPhoto
-        ? '<div class="photo-slot filled"><img src="' + pickedPhoto + '" alt="食材照片">' +
+        ? '<div class="photo-slot filled">' + photoImgTag(pickedPhoto, '', '食材照片') +
           '<span class="photo-del" data-act="fDelPhoto" title="删除照片">✕</span></div>'
         : '<button type="button" class="photo-slot empty" data-act="fAddPhoto"><span class="photo-add">＋ 添加照片</span></button>';
+      if (window.XJFiles) {
+        var im = box.querySelector('img[data-pid]');
+        var m = im && _metaIdx[im.getAttribute('data-pid')];
+        if (m) XJFiles.attach(im, m);
+      }
     }
     renderPhotoSlot();
     $('sheetBody').addEventListener('click', function (e) {
@@ -661,17 +773,22 @@
         buyDate: $('fBuy').value || '',
         expireDate: $('fExp').value || '',
         stock: pickedStock,
-        photo: pickedPhoto,
+        photo: '',
         note: $('fNote').value.trim()
       };
-      if (editing) {
-        S.fridgeUpdate(fid, patch);
-        toast('已保存');
-      } else {
-        S.fridgeAdd(patch);
-        toast('已添加「' + name + '」');
-      }
-      closeSheet();
+      $('fSave').disabled = true;
+      $('fSave').textContent = '保存中…';
+      persistPhoto(pickedPhoto, 'fridge-' + (editing ? fid : 'new')).then(function (photo) {
+        patch.photo = photo;
+        if (editing) {
+          S.fridgeUpdate(fid, patch);
+          toast('已保存');
+        } else {
+          S.fridgeAdd(patch);
+          toast('已添加「' + name + '」');
+        }
+        closeSheet();
+      });
     }
     $('fSave').addEventListener('click', save);
     if (!editing) $('fName').focus();
@@ -963,6 +1080,7 @@
       pushRecent(jumpId);
     }
     refresh();
+    migratePhotos(); // 历史照片 dataURL → 文件服务（异步幂等，迁完 toast）
     if (jumpHit) sheetRecipeForm(jumpId);
     S.onChange = refresh;
     if (window.XJSync) {

@@ -20,7 +20,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.FR = window.FR || {};
-window.FR.version = '1.4.0';
+window.FR.version = '1.5.0';
 
 (function () {
   'use strict';
@@ -93,15 +93,18 @@ window.FR.version = '1.4.0';
   }
 
   /* ---------- 规范化 ---------- */
-  // 照片数组规范化：仅保留字符串项，最多 2 张；无照片字段的老数据补 []
+  // 照片数组规范化：兼容 dataURL 字符串（旧数据）/ 元数据对象（文件服务，含 id+relPath），最多 2 张
   function normPhotos(v) {
     if (!Array.isArray(v)) return [];
     var out = [];
     for (var i = 0; i < v.length && out.length < 2; i++) {
-      if (typeof v[i] === 'string' && v[i]) out.push(v[i]);
+      var p = v[i];
+      if (typeof p === 'string' && p) out.push(p);
+      else if (p && typeof p === 'object' && p.id && p.relPath) out.push({ id: String(p.id), relPath: String(p.relPath), name: String(p.name || ''), size: +p.size || 0, mime: String(p.mime || ''), ts: +p.ts || 0, up: p.up ? 1 : 0 });
     }
     return out;
   }
+  function isPhotoMeta(p) { return p && typeof p === 'object' && p.id && p.relPath; }
   function normRecipe(r) {
     r = r || {};
     return {
@@ -129,7 +132,7 @@ window.FR.version = '1.4.0';
       buyDate: isDate(it.buyDate) ? it.buyDate : '',
       expireDate: isDate(it.expireDate) ? it.expireDate : '',
       stock: ['ok', 'low', 'out'].indexOf(it.stock) >= 0 ? it.stock : 'ok',
-      photo: typeof it.photo === 'string' ? it.photo : '',
+      photo: (typeof it.photo === 'string' && it.photo) || isPhotoMeta(it.photo) ? it.photo : '',
       note: String(it.note || '').trim().slice(0, 60),
       deviceId: String(it.deviceId || ''),
       ts: +it.ts || 0,
