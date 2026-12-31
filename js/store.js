@@ -20,7 +20,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.FR = window.FR || {};
-window.FR.version = '1.5.1';
+window.FR.version = '1.5.2';
 
 (function () {
   'use strict';
@@ -62,7 +62,7 @@ window.FR.version = '1.5.1';
       Math.random().toString(36).slice(2, 6);
   }
   function newId(p) {
-    return (p || 'r') + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+    return (p || 'r') + Date.now().toString(36) + Math.floor(Math.random() * 1e12).toString(36);
   }
   function deviceId() {
     try {
@@ -99,7 +99,8 @@ window.FR.version = '1.5.1';
     var out = [];
     for (var i = 0; i < v.length && out.length < 2; i++) {
       var p = v[i];
-      if (typeof p === 'string' && p) out.push(p);
+      // 字符串照片必须是 dataURL（防任意串入库后被拼进 img src 造成存储型 XSS）；NAS 照片走下方元数据对象分支
+      if (typeof p === 'string' && p.indexOf('data:image/') === 0) out.push(p);
       else if (p && typeof p === 'object' && p.id && p.relPath) out.push({ id: String(p.id), relPath: String(p.relPath), name: String(p.name || ''), size: +p.size || 0, mime: String(p.mime || ''), ts: +p.ts || 0, up: p.up ? 1 : 0 });
     }
     return out;

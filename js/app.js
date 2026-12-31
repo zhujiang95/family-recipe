@@ -78,16 +78,6 @@
     confirmCb = null;
   }
 
-  /* ---------- 全屏看图 ---------- */
-  function openImageViewer(src) {
-    $('imgViewerImg').src = src;
-    $('imgViewer').classList.add('show');
-  }
-  function closeImageViewer() {
-    $('imgViewer').classList.remove('show');
-    $('imgViewerImg').removeAttribute('src');
-  }
-
   /* ---------- 渲染：菜谱页 ---------- */
   function renderCatChips() {
     var html = '<button type="button" class="cat-chip' + (state.cat === '全部' ? ' on' : '') + '" data-cat="全部">全部</button>';
@@ -458,12 +448,22 @@
   // tracking 形如 'r|<菜谱id>|<序号>' / 'f|<食材id>'，点击放大用
   function photoImgTag(p, cls, alt, tracking) {
     var t = tracking ? ' data-ph="' + tracking + '"' : '';
-    if (typeof p === 'string' && p) return '<img class="' + cls + '" src="' + p + '" alt="' + alt + '"' + t + '>';
+    if (typeof p === 'string' && p) return '<img class="' + cls + '" src="' + esc(p) + '" alt="' + alt + '"' + t + '>';
     if (isPhotoMeta(p)) {
       regMeta(p);
       return '<img class="' + cls + '" data-pid="' + esc(p.id) + '" alt="' + alt + '"' + t + '>';
     }
     return '';
+  }
+  // photos[]（dataURL / 元数据混合）→ 统一预览组件 items；idx 为起始下标，cat 为分类标签（菜谱名/食材名）
+  function openPhotosViewer(list, idx, cat) {
+    var items = [];
+    (list || []).forEach(function (p) {
+      if (!p) return;
+      if (isPhotoMeta(p)) items.push({ meta: p, name: p.name, ts: p.ts, size: p.size, category: cat || '' });
+      else if (typeof p === 'string' && p) items.push({ dataUrl: p, category: cat || '' });
+    });
+    if (items.length && window.XJImgViewer) XJImgViewer.open(items, idx);
   }
   // 渲染后调用：容器内占位图统一挂载 + 点击放大
   function bindPhotoViewers(root) {
@@ -478,18 +478,15 @@
     for (var j = 0; j < vimgs.length; j++) {
       vimgs[j].addEventListener('click', function () {
         var key = this.getAttribute('data-ph').split('|');
-        var p = null;
-        if (key[0] === 'r') { var r = S.recipe(key[1]); p = (r && r.photos && r.photos[+key[2] || 0]) || null; }
-        else { var it = S.fridgeItem(key[1]); p = (it && it.photo) || null; }
-        if (!p) return;
-        photoUrl(p).then(function (u) { if (u) openImageViewer(u); });
+        if (key[0] === 'r') {
+          var r = S.recipe(key[1]);
+          if (r) openPhotosViewer(r.photos, +key[2] || 0, r.name);
+        } else {
+          var it = S.fridgeItem(key[1]);
+          if (it && it.photo) openPhotosViewer([it.photo], 0, it.name);
+        }
       });
     }
-  }
-  function photoUrl(p) {
-    if (typeof p === 'string' && p) return Promise.resolve(p);
-    if (isPhotoMeta(p) && window.XJFiles && XJFiles.url) return XJFiles.url(p);
-    return Promise.resolve('');
   }
   // dataURL → 文件服务元数据；已是元数据/无文件服务/转换失败时原样返回
   function persistPhoto(p, baseName) {
@@ -565,6 +562,11 @@
       (editing ? '<div class="f-acts2"><button id="fDel" class="btn danger">删除菜谱</button></div>' : '') +
       '<button id="fSave" class="btn primary block f-submit">' + (editing ? '保存' : '添加') + '</button>'
     );
+    // 分类标签：优先取当前输入的菜名，取不到退回已有菜谱名
+    function editorCat() {
+      var el = $('fName');
+      return (el && el.value.trim()) || (editing && r.name) || '';
+    }
     // 渲染照片槽位：有图显示缩略图 + 右上角 × 删除；空槽显示「＋ 添加照片」
     function renderPhotoSlots() {
       var box = $('photoSlots');
@@ -572,7 +574,7 @@
       var html = '';
       for (var i = 0; i < 2; i++) {
         if (pickedPhotos[i]) {
-          html += '<div class="photo-slot filled">' + photoImgTag(pickedPhotos[i], '', '菜谱照片') +
+          html += '<div class="photo-slot filled">' + photoImgTag(pickedPhotos[i], '', '菜谱照片', 'p|' + i) +
             '<span class="photo-del" data-act="delPhoto" data-idx="' + i + '" title="删除照片">✕</span></div>';
         } else {
           html += '<button type="button" class="photo-slot empty" data-act="addPhoto"><span class="photo-add">＋ 添加照片</span></button>';
@@ -585,6 +587,13 @@
           var m = _metaIdx[imgs[k].getAttribute('data-pid')];
           if (m) XJFiles.attach(imgs[k], m);
         }
+      }
+      // 点缩略图 → 统一预览（从被点那张开始）
+      var pv = box.querySelectorAll('img[data-ph]');
+      for (var q = 0; q < pv.length; q++) {
+        pv[q].addEventListener('click', function () {
+          openPhotosViewer(pickedPhotos, +this.getAttribute('data-ph').split('|')[1] || 0, editorCat());
+        });
       }
     }
     renderPhotoSlots();
@@ -707,11 +716,16 @@
     var pickedCat = curCat;
     var pickedPlace = curPlace;
     var pickedStock = curStock;
+    // 分类标签：优先取当前输入的食材名，取不到退回已有食材名
+    function editorCat() {
+      var el = $('fName');
+      return (el && el.value.trim()) || (editing && it.name) || '';
+    }
     function renderPhotoSlot() {
       var box = $('fPhotoSlots');
       if (!box) return;
       box.innerHTML = pickedPhoto
-        ? '<div class="photo-slot filled">' + photoImgTag(pickedPhoto, '', '食材照片') +
+        ? '<div class="photo-slot filled">' + photoImgTag(pickedPhoto, '', '食材照片', 'p|0') +
           '<span class="photo-del" data-act="fDelPhoto" title="删除照片">✕</span></div>'
         : '<button type="button" class="photo-slot empty" data-act="fAddPhoto"><span class="photo-add">＋ 添加照片</span></button>';
       if (window.XJFiles) {
@@ -719,6 +733,10 @@
         var m = im && _metaIdx[im.getAttribute('data-pid')];
         if (m) XJFiles.attach(im, m);
       }
+      var pv = box.querySelector('img[data-ph]');
+      if (pv) pv.addEventListener('click', function () {
+        openPhotosViewer([pickedPhoto], 0, editorCat());
+      });
     }
     renderPhotoSlot();
     $('sheetBody').addEventListener('click', function (e) {
@@ -755,6 +773,10 @@
     function save() {
       var name = $('fName').value.trim();
       if (!name) { toast('请输入食材名称'); return; }
+      // 日期先后校验：保质期不能早于购入日期
+      var buyDate = $('fBuy').value || '';
+      var expireDate = $('fExp').value || '';
+      if (buyDate && expireDate && expireDate < buyDate) { toast('保质期不能早于购入日期'); return; }
       var qtyRaw = $('fQty').value.trim();
       var patch = {
         name: name,
@@ -762,8 +784,8 @@
         qty: qtyRaw === '' ? null : Math.max(0, Math.round((+qtyRaw || 0) * 100) / 100),
         unit: $('fUnit').value.trim(),
         place: pickedPlace,
-        buyDate: $('fBuy').value || '',
-        expireDate: $('fExp').value || '',
+        buyDate: buyDate,
+        expireDate: expireDate,
         stock: pickedStock,
         photo: '',
         note: $('fNote').value.trim()
@@ -1043,8 +1065,6 @@
     $('sheetMask').addEventListener('click', function (e) {
       if (e.target === this) closeSheet();
     });
-    // 全屏看图遮罩：点击任意处关闭
-    $('imgViewer').addEventListener('click', closeImageViewer);
     $('modalCancel').addEventListener('click', closeModal);
     $('modalOk').addEventListener('click', function () {
       var cb = confirmCb;
