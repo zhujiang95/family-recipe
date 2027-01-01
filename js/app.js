@@ -1083,6 +1083,12 @@
 
   function init() {
     bind();
+    // 上传状态回调（fileservice 单回调）：上传成功回写 JSON 的 up=1（v1.5.3 多端展示修复）
+    if (window.XJFiles && XJFiles.onState) {
+      XJFiles.onState(function (fid, st) {
+        if (st && st.st === 'up') S.photoMarkUp(fid);
+      });
+    }
     // 主页「今日菜谱」跳转：?recipe=<id> → 定位菜谱页并打开该菜谱详情
     var jumpId = '';
     try { jumpId = new URLSearchParams(location.search).get('recipe') || ''; } catch (e) { /* 忽略 */ }

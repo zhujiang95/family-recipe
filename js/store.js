@@ -20,7 +20,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.FR = window.FR || {};
-window.FR.version = '1.5.2';
+window.FR.version = '1.5.3';
 
 (function () {
   'use strict';
@@ -377,6 +377,27 @@ window.FR.version = '1.5.2';
     });
     bump('recipes');
     if (touched) bump('week');
+  };
+  /* 图片上传成功后回写 up=1（v1.5.3 多端图片展示修复，对齐 belonging-mgr fileMarkUp）：
+   * save 时 meta.up=0 直接随 JSON 同步出去，历史上传完成后无回写 → 其他端 JSON 的 up
+   * 永远停在 0，旧版展示逻辑把 NAS 直链门控在 up=1 上，导致飞牛端/其他手机端不显示。
+   * 只改标记不动排序字段，bump 后新 ver 随同步分发；历史陈旧 up=0 数据由
+   * fileservice v1.1.2「relPath 存在即 NAS 直链优先」读取兜底，无需数据迁移 */
+  store.photoMarkUp = function (fid) {
+    if (!fid) return;
+    var hit = false;
+    store.recipes.forEach(function (r) {
+      (r.photos || []).forEach(function (p) {
+        if (p && typeof p === 'object' && p.id === fid && !p.up) { p.up = 1; hit = true; }
+      });
+    });
+    store.fridge.forEach(function (it) {
+      var p = it.photo;
+      if (p && typeof p === 'object' && p.id === fid && !p.up) { p.up = 1; hit = true; }
+    });
+    if (!hit) return;
+    bump('recipes');
+    bump('fridge');
   };
   store.toggleFav = function (id) {
     var r = store.recipe(id);
